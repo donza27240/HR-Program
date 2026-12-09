@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root { --bg: #f4f5f7; --surface: #fff; --sunk: #f8f9fa; --line: rgba(20, 28, 40, .09); --line2: rgba(20, 28, 40, .16);
+    --text: #1b2230; --text2: #4d5868; --muted: #8590a0; --accent: #1f3a5f; --accent-soft: #e8eef6;
+    --good: #2f7a4f; --good-soft: #e7f3ec; --bad: #b4372f; --bad-soft: #fbecea; --mono: "IBM Plex Mono", ui-monospace, monospace; }
+  * { box-sizing: border-box; }
+  body { font-family: "IBM Plex Sans Thai", "Leelawadee UI", Tahoma, sans-serif; font-size: 15px; line-height: 1.5; margin: 0; background: var(--bg); color: var(--text); }
+  header { background: var(--surface); border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 2; }
+  header::before { content: "HR"; width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: #fff; display: grid; place-items: center; font: 500 12px var(--mono); }
+  header b { flex: 1; font-weight: 600; }
+  nav, #nav > div { display: flex; gap: 4px; padding: 8px 12px; overflow-x: auto; background: var(--surface); border-bottom: 1px solid var(--line); }
+  nav a, #nav a { padding: 6px 12px; border-radius: 8px; cursor: pointer; color: var(--text2); white-space: nowrap; text-decoration: none; transition: background-color .15s; }
+  nav a.on, #nav a.on { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+  main { padding: 16px; max-width: 760px; margin: 0 auto; }
+  h2, h3 { font-weight: 600; margin: 0 0 12px; } h2 { font-size: 20px; } h3 { font-size: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; margin-bottom: 12px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  th { color: var(--text2); font-weight: 500; font-size: 13px; }
+  .n { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .warn { color: var(--bad); } .ok { color: var(--good); } .muted { color: var(--muted); }
+  input, select, textarea, button { font: inherit; color: inherit; }
+  input, select, textarea { width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 8px; background: var(--surface); }
+  textarea { height: auto; padding: 8px 12px; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(31, 58, 95, .14); }
+  button { height: 40px; padding: 0 16px; border: 1px solid var(--line2); border-radius: 8px; background: var(--surface); cursor: pointer; transition: background-color .15s, transform .1s; }
+  button:active { transform: scale(.98); }
+  .card button:first-of-type, main > button:first-of-type { background: var(--accent); border-color: var(--accent); color: #fff; }
+  header button { height: 32px; font-size: 13px; }
+  #msg { padding: 10px 14px; border-radius: 10px; display: none; margin: 12px 16px 0; white-space: pre-wrap; }
+  #msg.ok { background: var(--good-soft); color: var(--good); display: block; } #msg.err { background: var(--bad-soft); color: var(--bad); display: block; }
+  label { display: block; margin: 12px 0 4px; color: var(--text2); font-size: 14px; }
+</style>
+</head>
+<body>
+<header><b>พอร์ทัลพนักงาน</b><button id="out" style="display:none" onclick="logout()">ออกจากระบบ</button></header>
+<div id="msg"></div>
+<div id="nav"></div>
+<main id="main"></main>
+<script>
+var TOKEN = sessionStorage.getItem('ess_token') || '', H = null, PAGE = 'home';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function baht(x) { return (+x || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function hm(m) { if (m == null || m === '') return ''; return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + m % 60).slice(-2); }
+function dmy(iso) { return iso ? iso.substr(8, 2) + '/' + iso.substr(5, 2) + '/' + iso.substr(0, 4) : ''; }
+function msg(t, cls) { var m = $('msg'); m.textContent = t || ''; m.className = t ? (cls || 'ok') : ''; }
+function call(fn) {
+  var args = Array.prototype.slice.call(arguments, 1);
+  return new Promise(function (ok, bad) {
+    google.script.run.withSuccessHandler(ok).withFailureHandler(function (e) {
+      var m = e.message || String(e);
+      if (m.indexOf('SESSION_EXPIRED') >= 0) { TOKEN = ''; sessionStorage.removeItem('ess_token'); loginPage(); msg('หมดเวลาใช้งาน กรุณาเข้าระบบใหม่', 'err'); }
+      else msg(m, 'err');
+      bad(e);
+    })[fn].apply(null, args);
+  });
+}
+
+function loginPage() {
+  $('out').style.display = 'none'; $('nav').innerHTML = '';
+  $('main').innerHTML = '<div class="card"><h3>เข้าระบบ</h3><label>อีเมลที่ลงทะเบียนกับฝ่ายบุคคล<br><input id="em" type="email" size="32"></label>' +
+    '<p><button onclick="askCode()">ขอรหัสทางอีเมล</button></p><div id="codebox" style="display:none"><label>รหัส 6 หลัก<br><input id="cd" inputmode="numeric" size="8"></label>' +
+    '<p><button onclick="verify()">เข้าระบบ</button></p></div></div>';
+}
+function askCode() { call('apiLoginRequest', $('em').value).then(function (t) { msg(t); $('codebox').style.display = 'block'; }); }
+function verify() {
+  call('apiLoginVerify', $('em').value, $('cd').value, 'ess').then(function (r) {
+    if (r.token) { TOKEN = r.token; sessionStorage.setItem('ess_token', r.token); msg(''); load(); return; }
+    // HR account: open the HR system with a one-time key.
+    $('main').innerHTML = '<div class="card">กำลังเปิดระบบ HR ถ้าหน้าไม่เปลี่ยน <a target="_top" href="' + esc(r.url) + '">กดที่นี่</a></div>';
+    try { window.top.location.href = r.url; } catch (e) { /* the link above still works */ }
+  });
+}
+/** Opened with ?app=ess&k=... from the HR link login: swap the key for a session. */
+function handoff() {
+  return new Promise(function (ok) {
+    if (!(window.google && google.script && google.script.url)) return ok();
+    google.script.url.getLocation(function (loc) {
+      var k = loc && loc.parameter && loc.parameter.k;
+      if (!k) return ok();
+      google.script.run.withSuccessHandler(function (r) { TOKEN = r.token; sessionStorage.setItem('ess_token', r.token); ok(); })
+        .withFailureHandler(function (e) { msg(e.message || String(e), 'err'); ok(); }).apiLoginHandoff(k, 'ess');
+    });
+  });
+}
+function logout() { call('essLogout', TOKEN); TOKEN = ''; sessionStorage.removeItem('ess_token'); loginPage(); }
+
+function load() {
+  return call('essHome', TOKEN).then(function (h) {
+    H = h; $('out').style.display = 'inline-block';
+    var pages = [['home', 'หน้าแรก'], ['time', 'เวลาทำงาน'], ['leave', 'ลางาน'], ['welfare', 'สวัสดิการ'], ['slips', 'สลิปเงินเดือน']];
+    $('nav').innerHTML = '<nav>' + pages.map(function (p) { return '<a data-p="' + p[0] + '" onclick="show(\'' + p[0] + '\')">' + p[1] + '</a>'; }).join('') + '</nav>';
+    show(PAGE);
+  });
+}
+function show(p) {
+  PAGE = p;
+  Array.prototype.forEach.call(document.querySelectorAll('nav a'), function (a) { a.className = a.getAttribute('data-p') === p ? 'on' : ''; });
+  $('main').innerHTML = VIEW[p]();
+}
+function reqTable(type) {
+  var rows = H.requests.filter(function (r) { return r.type === type; });
+  if (!rows.length) return '<p class="muted">ยังไม่มีคำขอ</p>';
+  return '<table><tr><th>ยื่นเมื่อ</th><th>รายละเอียด</th><th>สถานะ</th><th></th></tr>' + rows.map(function (r) {
+    var d = type === 'leave' ? esc(r.leave_name) + ' ' + dmy(r.date_from) + (r.date_to !== r.date_from ? ' - ' + dmy(r.date_to) : '') : esc(r.welfare_name) + ' ' + baht(r.amount);
+    return '<tr><td>' + esc(r.created_at.substr(0, 10)) + '</td><td>' + d + (r.detail ? '<br><span class="muted">' + esc(r.detail) + '</span>' : '') + '</td>' +
+      '<td class="' + (r.status === 'อนุมัติ' ? 'ok' : (r.status === 'ไม่อนุมัติ' ? 'warn' : '')) + '">' + esc(r.status) + (r.decision_note ? '<br>' + esc(r.decision_note) : '') + '</td>' +
+      '<td>' + (r.status === 'รออนุมัติ' ? '<button onclick="cancelReq(' + r.id + ')">ยกเลิก</button>' : '') + '</td></tr>';
+  }).join('') + '</table>';
+}
+var VIEW = {
+  home: function () {
+    var p = H.profile, a = H.attendance;
+    return '<div class="card"><h3>' + esc(p.name) + '</h3>' + esc(p.code) + ' | ' + esc(p.position) + ' | ' + esc(p.company) + '</div>' +
+      '<div class="card"><b>รอบ ' + esc(H.period) + '</b> (' + dmy(a.start) + ' - ' + dmy(a.end) + ')<br>มาทำงาน ' + a.scanned + ' วัน | สาย ' + a.lateCount + ' ครั้ง (' + a.lateMin + ' นาที) | โอที ' + hm(a.otMin) + ' ชม.</div>' +
+      '<div class="card"><b>คำขอที่รออนุมัติ</b> ' + H.requests.filter(function (r) { return r.status === 'รออนุมัติ'; }).length + ' รายการ</div>';
+  },
+  time: function () {
+    return '<div class="card"><b>เวลาทำงาน รอบ ' + esc(H.period) + '</b><table><tr><th>วันที่</th><th>เข้า</th><th>ออก</th><th>สถานะ</th></tr>' +
+      H.attendance.days.map(function (d) {
+        return '<tr><td>' + dmy(d.date).substr(0, 5) + '</td><td>' + hm(d.inMin) + '</td><td>' + hm(d.outMin) + '</td><td>' +
+          esc(d.isOff ? 'วันหยุด' : (d.leave || d.arrival)) + (d.flags.length ? ' <span class="warn">' + esc(d.flags.join(', ')) + '</span>' : '') + '</td></tr>';
+      }).join('') + '</table><p class="muted">ถ้าเวลาไม่ถูกต้อง แจ้งฝ่ายบุคคล</p></div>';
+  },
+  leave: function () {
+    var b = H.leave;
+    return '<div class="card"><b>สิทธิ์ลาปีนี้</b><table><tr><th>ประเภท</th><th class="n">ใช้</th><th class="n">สิทธิ์</th><th class="n">เหลือ</th></tr>' +
+      H.leaveKinds.map(function (k) {
+        return '<tr><td>' + esc(k) + '</td><td class="n">' + (b.used[k] || 0) + '</td><td class="n">' + (b.quota[k] == null ? 'ไม่จำกัด' : b.quota[k]) + '</td><td class="n">' + (b.left[k] == null ? '-' : b.left[k]) + '</td></tr>';
+      }).join('') + '</table></div>' +
+      '<div class="card"><b>ยื่นใบลา</b><label>ประเภท<br><select id="lk">' + H.leaveKinds.map(function (k) { return '<option>' + esc(k) + '</option>'; }).join('') + '</select></label>' +
+      '<label>ตั้งแต่<br><input type="date" id="lf"></label><label>ถึง<br><input type="date" id="lt"></label><label>เหตุผล<br><textarea id="ld" rows="2" cols="34"></textarea></label>' +
+      '<p><button onclick="sendLeave()">ส่งใบลา</button></p></div><div class="card"><b>ประวัติใบลา</b>' + reqTable('leave') + '</div>';
+  },
+  welfare: function () {
+    return '<div class="card"><b>สวัสดิการปีนี้</b><table><tr><th>ประเภท</th><th class="n">วงเงิน/ปี</th><th class="n">ใช้ไป</th></tr>' +
+      H.welfareKinds.map(function (k) { return '<tr><td>' + esc(k.name) + '</td><td class="n">' + (k.limit_per_year ? baht(k.limit_per_year) : 'ไม่กำหนด') + '</td><td class="n">' + baht(H.welfareUsed[k.name] || 0) + '</td></tr>'; }).join('') +
+      '</table></div><div class="card"><b>ขอเบิกสวัสดิการ</b><label>ประเภท<br><select id="wk">' + H.welfareKinds.map(function (k) { return '<option>' + esc(k.name) + '</option>'; }).join('') + '</select></label>' +
+      '<label>จำนวนเงิน (บาท)<br><input id="wa" inputmode="decimal"></label><label>รายละเอียด (เช่น เลขที่ใบเสร็จ)<br><textarea id="wd" rows="2" cols="34"></textarea></label>' +
+      '<p class="muted">ส่งใบเสร็จตัวจริงให้ฝ่ายบุคคลด้วย</p><p><button onclick="sendWelfare()">ส่งคำขอ</button></p></div><div class="card"><b>ประวัติการเบิก</b>' + reqTable('welfare') + '</div>';
+  },
+  slips: function () {
+    if (!H.slips.length) return '<div class="card">ยังไม่มีสลิป</div>';
+    return '<div class="card"><table><tr><th>รอบ</th><th>เลขที่</th><th class="n">สุทธิ</th><th></th></tr>' + H.slips.map(function (s) {
+      return '<tr><td>' + esc(s.period) + '</td><td>' + esc(s.doc_no) + '</td><td class="n">' + baht(s.net) + '</td><td><button onclick="openSlip(' + s.id + ')">เปิด PDF</button></td></tr>';
+    }).join('') + '</table></div>';
+  }
+};
+function sendLeave() {
+  call('essSubmitRequest', TOKEN, { type: 'leave', leave_name: $('lk').value, date_from: $('lf').value, date_to: $('lt').value || $('lf').value, detail: $('ld').value })
+    .then(function () { msg('ส่งใบลาแล้ว รอฝ่ายบุคคลอนุมัติ'); PAGE = 'leave'; load(); });
+}
+function sendWelfare() {
+  call('essSubmitRequest', TOKEN, { type: 'welfare', welfare_name: $('wk').value, amount: $('wa').value, detail: $('wd').value })
+    .then(function () { msg('ส่งคำขอแล้ว รอฝ่ายบุคคลอนุมัติ'); PAGE = 'welfare'; load(); });
+}
+function cancelReq(id) { if (confirm('ยกเลิกคำขอนี้?')) call('essCancelRequest', TOKEN, id).then(function () { msg('ยกเลิกแล้ว'); load(); }); }
+function openSlip(id) {
+  var w = window.open('', '_blank');
+  call('essSlipPdf', TOKEN, id).then(function (r) {
+    var bin = atob(r.data), arr = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    var url = URL.createObjectURL(new Blob([arr], { type: 'application/pdf' }));
+    if (w) w.location = url; else location.href = url;
+  });
+}
+handoff().then(function () { if (TOKEN) load().catch(function () {}); else loginPage(); });
+</script>
+</body>
+</html>

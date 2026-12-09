@@ -1,0 +1,923 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* Ledger look: graphite neutrals, one navy accent (same navy as the payslip), mono figures. */
+  :root {
+    --bg: #f4f5f7; --surface: #ffffff; --sunk: #f8f9fa; --line: rgba(20, 28, 40, .09); --line2: rgba(20, 28, 40, .16);
+    --text: #1b2230; --text2: #4d5868; --muted: #8590a0;
+    --accent: #1f3a5f; --accent-soft: #e8eef6; --accent-ink: #1f3a5f;
+    --good: #2f7a4f; --good-soft: #e7f3ec; --bad: #b4372f; --bad-soft: #fbecea; --warn-soft: #fdf6e7; --warn-line: #ecd9a8;
+    --r-ctl: 8px; --r-card: 12px; --ease: cubic-bezier(.2, .7, .3, 1);
+    --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { font-family: "IBM Plex Sans Thai", "Leelawadee UI", Tahoma, sans-serif; font-size: 14px; line-height: 1.5; margin: 0; background: var(--bg); color: var(--text); }
+  .app { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
+
+  /* sidebar */
+  nav { background: var(--surface); border-right: 1px solid var(--line); padding: 20px 12px; position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; }
+  nav .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 20px; }
+  nav .brand i { width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: #fff; display: grid; place-items: center; font: 500 13px var(--mono); font-style: normal; }
+  nav .brand b { font-weight: 600; font-size: 15px; }
+  nav .brand span { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+  nav .per { padding: 0 8px 16px; }
+  nav .per label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  nav .per select { width: 100%; font-family: var(--mono); }
+  nav .grp { color: var(--muted); font-size: 12px; padding: 16px 10px 4px; }
+  nav a { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; margin-bottom: 2px; border-radius: var(--r-ctl); color: var(--text2); text-decoration: none; cursor: pointer; transition: background-color .15s var(--ease), color .15s var(--ease); }
+  nav a svg { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  nav a:hover { background: var(--sunk); color: var(--text); }
+  nav a.on { background: var(--accent-soft); color: var(--accent-ink); font-weight: 500; }
+  nav a #pend:not(:empty) { margin-left: auto; font: 500 11px var(--mono); background: var(--accent); color: #fff; border-radius: 9px; padding: 0 6px; line-height: 18px; }
+
+  main { padding: 28px 32px 64px; max-width: 1600px; min-width: 0; }
+  h2 { font-size: 22px; font-weight: 600; margin: 0 0 16px; letter-spacing: -.01em; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  h3 { font-size: 16px; font-weight: 600; margin: 24px 0 12px; }
+  .card h3 { margin-top: 0; }
+  p { margin: 0 0 12px; }
+  .muted { color: var(--muted); } .warn { color: var(--bad); } .ok { color: var(--good); }
+  p.warn, p.ok { padding: 8px 12px; border-radius: var(--r-ctl); }
+  p.warn { background: var(--bad-soft); } p.ok { background: var(--good-soft); }
+  .n { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  a.l { color: var(--accent-ink); cursor: pointer; text-decoration: none; border-bottom: 1px solid var(--line2); }
+  a.l:hover { border-bottom-color: var(--accent-ink); }
+  h2 a.l { font-size: 14px; font-weight: 500; }
+
+  /* tables */
+  table { border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); margin-bottom: 16px; }
+  main table { display: block; width: max-content; max-width: 100%; max-height: 78vh; overflow: auto; }
+  .card table, .cols table { display: table; max-height: none; overflow: visible; width: auto; }
+  td { white-space: nowrap; } td.warn, td.ok, td.wrap { white-space: normal; min-width: 220px; max-width: 420px; }
+  h2 select, h2 button, h2 input { font-size: 14px; font-weight: 400; letter-spacing: 0; }
+  th, td { padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+  th { background: var(--sunk); color: var(--text2); font-weight: 500; font-size: 13px; position: sticky; top: 0; z-index: 1; white-space: nowrap; }
+  th.n { font-family: inherit; }
+  tr:first-child th:first-child { border-top-left-radius: var(--r-card); } tr:first-child th:last-child { border-top-right-radius: var(--r-card); }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: #fafbfc; }
+  tr.flag td { background: var(--warn-soft); } tr.flag td:first-child { box-shadow: inset 3px 0 0 #d9a63a; }
+  tr.off td { background: var(--sunk); color: var(--muted); }
+  td.warn { font-size: 13px; }
+  .card table { border: none; border-radius: 0; margin: 0; }
+  .card th { background: none; border-bottom: 1px solid var(--line2); position: static; }
+
+  /* cards */
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 20px; margin: 0 12px 12px 0; display: inline-block; vertical-align: top; }
+  .card.blk { display: block; max-width: 1040px; margin-right: 0; }
+  .card > select, .card > input, .card > button, p > select, p > input, p > button, .card > div > select { margin: 2px 6px 2px 2px; }
+  .card > b:first-child { display: block; font-weight: 600; margin-bottom: 8px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-bottom: 24px; }
+  .stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 16px 20px; }
+  .stat .k { color: var(--text2); font-size: 13px; }
+  .stat .v { font: 500 26px/1.3 var(--mono); font-variant-numeric: tabular-nums; margin: 4px 0 2px; letter-spacing: -.02em; }
+  .stat .v small { font: 400 14px "IBM Plex Sans Thai", sans-serif; color: var(--muted); margin-left: 4px; letter-spacing: 0; }
+  .stat .s { color: var(--muted); font-size: 12px; }
+  .stat.hero { background: var(--accent); border-color: var(--accent); color: #fff; grid-column: span 2; }
+  .stat.hero .k, .stat.hero .s, .stat.hero .v small { color: rgba(255, 255, 255, .72); }
+  .stat.hero .v { font-size: 32px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 10px; }
+  .bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+  .cols { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 12px; align-items: start; }
+  .cols .card { margin: 0; display: block; }
+  .cols td:first-child { min-width: 200px; }
+  .cols ul { margin: 0; padding: 0; list-style: none; } .cols li { padding: 6px 0; border-bottom: 1px solid var(--line); } .cols li:last-child { border: none; }
+
+  /* controls */
+  input, select, textarea, button { font: inherit; color: inherit; }
+  input, select, textarea { height: 32px; padding: 0 10px; border: 1px solid var(--line2); border-radius: var(--r-ctl); background: var(--surface); transition: border-color .15s var(--ease), box-shadow .15s var(--ease); max-width: 100%; }
+  textarea { height: auto; padding: 8px 10px; }
+  input[type=checkbox] { height: 16px; width: 16px; accent-color: var(--accent); vertical-align: middle; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(31, 58, 95, .14); }
+  td input, td select { height: 28px; font-size: 13px; padding: 0 6px; border-radius: 6px; }
+  input.t { width: 64px; font-family: var(--mono); } input.s { width: 64px; font-family: var(--mono); }
+  label.f { display: inline-block; width: 240px; color: var(--text2); }
+  button { height: 32px; padding: 0 14px; border: 1px solid var(--line2); border-radius: var(--r-ctl); background: var(--surface); cursor: pointer; transition: background-color .15s var(--ease), border-color .15s var(--ease), transform .1s var(--ease); white-space: nowrap; }
+  button:hover { background: var(--sunk); border-color: rgba(20, 28, 40, .24); }
+  button:active { transform: scale(.98); }
+  button:focus-visible, nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:disabled { opacity: .45; cursor: default; transform: none; }
+  td button { height: 28px; padding: 0 10px; font-size: 13px; }
+  button.p, p > button:first-child { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.p:hover, p > button:first-child:hover { background: #18304f; }
+
+  /* feedback */
+  #msg { position: fixed; right: 24px; bottom: 24px; max-width: 520px; padding: 12px 16px; border-radius: var(--r-card); display: none; white-space: pre-wrap; z-index: 9; cursor: pointer;
+    background: var(--text); color: #fff; box-shadow: 0 8px 24px rgba(20, 28, 40, .18); animation: rise .2s var(--ease); }
+  #msg.ok { display: block; } #msg.err { display: block; background: var(--bad); }
+  #busy { position: fixed; left: 248px; right: 0; top: 0; height: 2px; background: var(--accent); display: none; z-index: 9; transform-origin: left; animation: load 1.2s var(--ease) infinite; }
+  @keyframes load { from { transform: scaleX(0); } to { transform: scaleX(1); opacity: .2; } }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+  #who { margin-top: auto; padding: 16px 10px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  #who b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+  #who span { display: block; color: var(--muted); margin-bottom: 4px; }
+  body.login .app { grid-template-columns: 1fr; } body.login nav { display: none; }
+  body.login main { display: grid; place-items: center; min-height: 100vh; max-width: none; padding: 24px; }
+  .login-box { width: 100%; max-width: 380px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 32px; }
+  .login-box .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; }
+  .login-box .brand i { width: 32px; height: 32px; border-radius: 8px; background: var(--accent); color: #fff; display: grid; place-items: center; font: 500 13px var(--mono); font-style: normal; }
+  .login-box .brand b { font-weight: 600; } .login-box .brand span { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+  .login-box input { width: 100%; height: 40px; margin-bottom: 12px; } .login-box button { width: 100%; height: 40px; }
+  label.f2 { display: block; color: var(--text2); font-size: 13px; margin-bottom: 4px; }
+  #lg_k { font: 500 20px var(--mono); letter-spacing: .3em; text-align: center; }
+  body.viewer main::before { content: "บัญชีนี้ดูได้อย่างเดียว"; display: block; margin-bottom: 16px; padding: 8px 12px; border-radius: var(--r-ctl); background: var(--accent-soft); color: var(--accent-ink); font-size: 13px; }
+  @media (max-width: 900px) {
+    .app { grid-template-columns: 1fr; }
+    nav { position: static; height: auto; flex-direction: row; flex-wrap: wrap; padding: 12px; }
+    nav .grp { display: none; } nav .brand, nav .per { padding-bottom: 8px; }
+    main { padding: 20px 16px; } #busy { left: 0; } .cols { grid-template-columns: 1fr; } .stat.hero { grid-column: auto; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+<nav>
+  <div class="brand"><i>HR</i><b>ระบบ HR<span>เจริญทรัพย์โชคไพศาล</span></b></div>
+  <div class="per"><label for="period">รอบเงินเดือน (เดือนที่จ่าย)</label><select id="period"></select></div>
+  <a data-p="dash" tabindex="0"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>ภาพรวม</a>
+  <div class="grp">เวลาทำงาน</div>
+  <a data-p="summary" tabindex="0"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>สรุปรอบ</a>
+  <a data-p="days" tabindex="0"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>เวลารายวัน</a>
+  <a data-p="roster" tabindex="0"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/></svg>จัดกะ</a>
+  <a data-p="import" tabindex="0"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>นำเข้าไฟล์สแกน</a>
+  <div class="grp">เงินเดือน</div>
+  <a data-p="slips" tabindex="0"><svg viewBox="0 0 24 24"><path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h3"/></svg>สลิป / อีเมล</a>
+  <a data-p="reports" tabindex="0"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>รายงาน / เงินกู้</a>
+  <div class="grp">บุคลากร</div>
+  <a data-p="staff" tabindex="0"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M22 21a7 7 0 0 0-4-6.3"/></svg>พนักงาน</a>
+  <a data-p="requests" tabindex="0"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>คำขอ <span id="pend"></span></a>
+  <a data-p="leave" tabindex="0"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 12l3 3 5-6"/></svg>สิทธิ์ลา</a>
+  <a data-p="recruit" tabindex="0"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>สรรหา</a>
+  <div class="grp">ระบบ</div>
+  <a data-p="settings" tabindex="0"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>ตั้งค่า</a>
+  <div id="who"></div>
+</nav>
+<div id="busy"></div>
+<div id="msg" onclick="this.className=''"></div>
+<main id="main"><p class="muted">กำลังโหลด</p></main>
+</div>
+
+<script>
+var S = { init: null, page: 'summary', period: '', staffId: '' };
+
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function baht(x) { return (+x || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function hm(m) { if (m == null || m === '') return ''; m = Math.round(m); return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + m % 60).slice(-2); }
+function dmy(iso) { return iso ? iso.substr(8, 2) + '/' + iso.substr(5, 2) + '/' + iso.substr(0, 4) : ''; }
+function msg(t, cls) { var m = $('msg'); m.textContent = t; m.className = cls || 'ok'; if (cls !== 'err') setTimeout(function () { if (m.textContent === t) m.className = ''; }, 5000); }
+
+/** google.script.run as a promise */
+var TOKEN = localStorage.getItem('hr_token') || '';
+/** Raw google.script.run as a promise. */
+function run(fn, args) {
+  $('busy').style.display = 'block';
+  return new Promise(function (ok, bad) {
+    google.script.run.withSuccessHandler(function (r) { $('busy').style.display = 'none'; ok(r); })
+      .withFailureHandler(function (e) { $('busy').style.display = 'none'; bad(e); })[fn].apply(null, args);
+  });
+}
+/** Back-office call through apiCall (Auth.gs) with the login token. */
+function call(fn) {
+  var args = Array.prototype.slice.call(arguments, 1);
+  return run('apiCall', [TOKEN, fn, args]).catch(function (e) {
+    var m = String(e.message || e);
+    if (m.indexOf('LOGIN') === 0 || /ไม่มีสิทธิ์|Script function not found: apiCall/.test(m) && !TOKEN) { loginPage(); throw e; }
+    msg('ผิดพลาด: ' + m, 'err');
+    throw e;
+  });
+}
+
+/* ---------------------------------------------------------------- login */
+function loginPage() {
+  TOKEN = ''; localStorage.removeItem('hr_token');
+  document.body.className = 'login';
+  $('main').innerHTML = '<div class="login-box"><div class="brand"><i>HR</i><b>ระบบ HR<span>เจริญทรัพย์โชคไพศาล</span></b></div>' +
+    '<h2>เข้าสู่ระบบ</h2><p class="muted">ใส่อีเมลของคุณ ระบบจะส่งรหัส 6 หลักไปทางอีเมล พนักงานจะเข้าพอร์ทัลพนักงาน ฝ่ายบุคคลจะเข้าระบบ HR</p>' +
+    '<label class="f2" for="lg_e">อีเมล</label><input id="lg_e" type="email" autocomplete="email" placeholder="name@example.com">' +
+    '<div id="lg_c" style="display:none"><label class="f2" for="lg_k">รหัส 6 หลัก</label><input id="lg_k" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></div>' +
+    '<button class="p" id="lg_b" onclick="loginStep()">ขอรหัสทางอีเมล</button><p id="lg_m" class="muted" style="margin-top:12px"></p></div>';
+  $('lg_e').focus();
+}
+function loginStep() {
+  var email = $('lg_e').value.trim();
+  if ($('lg_c').style.display === 'none') {
+    run('apiLoginRequest', [email]).then(function (t) {
+      $('lg_m').textContent = t; $('lg_c').style.display = ''; $('lg_b').textContent = 'เข้าระบบ'; $('lg_k').focus();
+    }).catch(function (e) { $('lg_m').textContent = e.message || e; });
+  } else {
+    run('apiLoginVerify', [email, $('lg_k').value, 'hr']).then(function (r) {
+      if (r.token) { TOKEN = r.token; localStorage.setItem('hr_token', r.token); start(); return; }
+      openOther(r.url, r.app);
+    }).catch(function (e) { $('lg_m').textContent = e.message || e; });
+  }
+}
+/** Employee logged in on the HR link: open the portal (one-time key in the url). */
+function openOther(url, app) {
+  $('lg_m').innerHTML = 'กำลังเปิด' + (app === 'ess' ? 'พอร์ทัลพนักงาน' : 'ระบบ HR') + ' ถ้าหน้าไม่เปลี่ยน <a target="_top" href="' + esc(url) + '">กดที่นี่</a>';
+  try { window.top.location.href = url; } catch (e) { /* the link above still works */ }
+}
+/** Opened with ?k=... from the portal login: swap the key for a session. */
+function handoff() {
+  return new Promise(function (ok) {
+    if (!(window.google && google.script && google.script.url)) return ok();
+    google.script.url.getLocation(function (loc) {
+      var k = loc && loc.parameter && loc.parameter.k;
+      if (!k) return ok();
+      run('apiLoginHandoff', [k, 'hr']).then(function (r) { TOKEN = r.token; localStorage.setItem('hr_token', r.token); ok(); })
+        .catch(function () { ok(); });
+    });
+  });
+}
+function logout() {
+  run('apiLogout', [TOKEN]).catch(function () {});
+  loginPage();
+}
+
+function go(page, staffId) {
+  S.page = page;
+  if (staffId) S.staffId = String(staffId);
+  Array.prototype.forEach.call(document.querySelectorAll('nav a'), function (a) { a.className = a.getAttribute('data-p') === page ? 'on' : ''; });
+  PAGES[page]();
+}
+
+function staffSelect() {
+  return '<select onchange="go(S.page, this.value)">' + S.init.staff.map(function (s) {
+    return '<option value="' + s.id + '"' + (s.id === S.staffId ? ' selected' : '') + '>' + esc(s.code) + ' ' + esc(s.name) + '</option>';
+  }).join('') + '</select>';
+}
+
+function companyOptions(sel) {
+  return '<option value="">- ยังไม่ระบุ -</option>' + S.init.companies.map(function (c) {
+    return '<option value="' + esc(c.code) + '"' + (c.code === sel ? ' selected' : '') + '>' + esc(c.code + ' ' + c.name) + '</option>';
+  }).join('');
+}
+
+var PAGES = {};
+
+/* ---------------------------------------------------------------- summary */
+PAGES.summary = function () {
+  call('apiSummary', S.period).then(function (rows) {
+    var rules = S.init.rules;
+    var locked = S.init.locked.indexOf(S.period) >= 0;
+    var h = '<h2>สรุปรอบ ' + esc(S.period) + ' ' + (locked
+      ? '<span class="warn">[ปิดรอบแล้ว]</span> <button onclick="closePeriod(false)">เปิดรอบอีกครั้ง</button>'
+      : '<button onclick="closePeriod(true)">ปิดรอบ (หลังจ่ายเงินแล้ว)</button>') + '</h2>' +
+      (locked ? '<p class="muted">รอบที่ปิดแล้วแก้เวลา จัดกะ รายการเงิน สร้างสลิป และนำเข้าไฟล์สแกนทับไม่ได้ ส่งอีเมลสลิปและทำไฟล์โอนเงินได้</p>' : '');
+    if (rows.length) h += '<p class="muted">ช่วง ' + dmy(rows[0].sm.start) + ' - ' + dmy(rows[0].sm.end) + '</p>';
+    h += '<table><tr><th>รหัส</th><th>ชื่อ-สกุล</th><th>บริษัท</th><th>ประเภท</th><th class="n">มีสแกน</th><th class="n">วันหยุดมาทำ</th>' +
+      rules.map(function (r) { return '<th class="n">' + esc(r.label) + '</th>'; }).join('') +
+      '<th class="n">สายรวม</th><th class="n">ไม่มีข้อมูล</th><th class="n">สแกนไม่ครบ</th><th class="n">ลาไม่หัก</th><th class="n">ลาหัก</th><th class="n">โอที</th>' +
+      '<th class="n">รวมรายได้</th><th class="n">รวมหัก</th><th class="n">สุทธิ</th><th>สถานะ</th></tr>';
+    rows.forEach(function (r) {
+      var s = r.sm, st = r.staff;
+      h += '<tr class="' + (s.status !== 'พร้อม' ? 'flag' : '') + '"><td>' + esc(st.emp_code || st.scan_id) + '</td>' +
+        '<td><a class="l" onclick="go(\'days\',' + st.id + ')">' + esc(st.name) + '</a></td><td>' + esc(r.company) + '</td><td>' + esc(st.pay_type) + '</td>' +
+        '<td class="n">' + s.scanned + '</td><td class="n">' + (s.holidayWork || '') + '</td>' +
+        rules.map(function (x) { return '<td class="n">' + (s.arrivalCounts[x.label] || '') + '</td>'; }).join('') +
+        '<td class="n">' + s.lateCount + '</td><td class="n">' + (s.noData || '') + '</td><td class="n">' + (s.missingScan || '') + '</td>' +
+        '<td class="n">' + (s.leavePaid || '') + '</td><td class="n">' + (s.leaveUnpaid || '') + '</td><td class="n">' + hm(s.otMin + s.manualOtMin + s.holidayOtMin) + '</td>' +
+        '<td class="n">' + baht(s.gross) + '</td><td class="n">' + baht(s.totalDeduct) + '</td>' +
+        '<td class="n"><a class="l" onclick="go(\'pay\',' + st.id + ')">' + baht(s.net) + '</a></td>' +
+        '<td class="' + (s.status === 'พร้อม' ? 'ok' : 'warn') + '">' + esc(s.status) + '</td></tr>';
+    });
+    $('main').innerHTML = h + '</table>';
+  });
+};
+
+function closePeriod(close) {
+  if (!confirm(close ? 'ปิดรอบ ' + S.period + '? หลังปิดจะแก้เวลาและรายการเงินของรอบนี้ไม่ได้' : 'เปิดรอบ ' + S.period + ' ให้แก้ไขได้อีกครั้ง?')) return;
+  call('apiClosePeriod', S.period, close).then(function () { msg(close ? 'ปิดรอบแล้ว' : 'เปิดรอบแล้ว'); reload().then(PAGES.summary); });
+}
+
+/* ---------------------------------------------------------------- daily attendance */
+PAGES.days = function () {
+  if (!S.staffId && S.init.staff.length) S.staffId = S.init.staff[0].id;
+  if (!S.staffId) { $('main').innerHTML = 'ยังไม่มีพนักงาน นำเข้าไฟล์สแกนก่อน'; return; }
+  call('apiDays', S.staffId, S.period).then(function (r) {
+    var s = r.sm, kinds = S.init.leaveKinds.map(function (k) { return k.name; });
+    var h = '<h2>เวลาทำงานรายวัน ' + staffSelect() + ' <a class="l" onclick="go(\'pay\')">เงินเดือน &raquo;</a></h2>' +
+      '<p>ช่วง ' + dmy(s.start) + ' - ' + dmy(s.end) + ' | มีสแกน ' + s.scanned + ' วัน | ทำงานวันหยุด ' + s.holidayWork +
+      ' | สาย ' + s.lateCount + ' ครั้ง | โอที ' + hm(s.otMin + s.manualOtMin) + ' | <span class="' + (s.status === 'พร้อม' ? 'ok' : 'warn') + '">' + esc(s.status) + '</span></p>' +
+      '<p class="muted">ใส่หรือแก้เวลาเข้า/ออกได้ทุกวันโดยไม่ต้องรอไฟล์สแกน แล้วกด บันทึก | ลบเวลา = ล้างช่องเวลาแล้วบันทึก | เลือกกะได้ในช่อง กะ | ค่าที่แก้เองแสดงตัวหนา ไม่ถูกทับเมื่อนำเข้าไฟล์ซ้ำ | คืนค่า = กลับไปใช้ค่าจากเครื่องสแกน</p>' +
+      '<table><tr><th>วันที่</th><th>หยุด</th><th>กะ</th><th>เข้า</th><th>ออก</th><th class="n">สุทธิ</th><th>สถานะชม.</th><th>เข้างาน</th>' +
+      '<th class="n">สาย</th><th class="n">มาก่อน</th><th class="n">เลยเลิกกะ</th><th class="n">หลังหักสาย</th><th class="n">หักพัก</th><th class="n">โอทีสุทธิ</th>' +
+      '<th>ลา</th><th>โอทีพิเศษ (นาที)</th><th>หมายเหตุ</th><th>ตรวจ</th><th></th></tr>';
+    s.days.forEach(function (d, i) {
+      var leaveOpts = '<option value="">-</option>' + kinds.map(function (k) { return '<option' + (d.leave === k ? ' selected' : '') + '>' + esc(k) + '</option>'; }).join('') +
+        (d.leave && kinds.indexOf(d.leave) < 0 ? '<option selected>' + esc(d.leave) + '</option>' : '');
+      h += '<tr id="r' + i + '" data-key="' + esc(d.key) + '" class="' + (d.flags.length ? 'flag' : (d.isOff ? 'off' : '')) + '">' +
+        '<td>' + dmy(d.date).substr(0, 5) + (d.publicHoliday ? '<div class="muted" style="font-size:11px">' + esc(d.publicHoliday) + '</div>' : '') + '</td><td><input type="checkbox" name="off"' + (d.isOff ? ' checked' : '') + '></td>' +
+        '<td>' + shiftPick(d, r.shifts) + '</td>' +
+        '<td><input class="t" name="in" value="' + hm(d.inMin) + '"' + (d.fix_in ? ' style="font-weight:bold"' : '') + '></td>' +
+        '<td><input class="t" name="out" value="' + hm(d.outMin) + '"' + (d.fix_out ? ' style="font-weight:bold"' : '') + '></td>' +
+        '<td class="n">' + hm(d.netMin) + '</td><td>' + esc(d.hoursStatus) + '</td><td>' + esc(d.arrival) + '</td>' +
+        '<td class="n">' + (d.lateMin || '') + '</td><td class="n">' + (d.earlyMin || '') + '</td><td class="n">' + (d.overEndMin || '') + '</td>' +
+        '<td class="n">' + (d.otAfterLate || '') + '</td><td class="n">' + (d.otBreak || '') + '</td>' +
+        '<td class="n">' + ((d.otMin || d.holidayOtMin) || '') + (d.holidayOtMin ? ' (วันหยุด)' : '') + '</td>' +
+        '<td><select name="leave"' + (d.fix_leave ? ' style="font-weight:bold"' : '') + '>' + leaveOpts + '</select></td>' +
+        '<td><input class="s" type="number" name="manual_ot" value="' + (d.manualOtMin || '') + '"></td>' +
+        '<td><input name="note" size="10" value="' + esc(d.note) + '"></td>' +
+        '<td class="warn">' + esc(d.flags.join(', ')) + '</td><td style="white-space:nowrap"><button onclick="saveDay(' + i + ')">บันทึก</button>' +
+        ((d.fix_in || d.fix_out || d.fix_leave || d.fix_day_off || d.manual_ot_min || d.note) ? ' <button onclick="resetDay(' + i + ')">คืนค่า</button>' : '') + '</td></tr>';
+    });
+    if (!s.days.length) h += '<tr><td colspan="19" class="warn">ไม่มีวันให้แสดง: ' + esc(s.status) +
+      ' | ถ้าวันเริ่มงานผิด แก้ที่หน้า พนักงาน หรือเลือกรอบอื่นที่มุมขวาบน</td></tr>';
+    $('main').innerHTML = h + '</table>';
+  });
+};
+
+/** Shift picker of one day: '' = shift from the scanner file, or a shift code from Settings. */
+function shiftPick(d, shifts) {
+  var plan = d.plan_shift && d.plan_shift !== 'OFF' ? d.plan_shift : '';
+  var scan = d.shift_in ? d.shift_in + '-' + d.shift_out : '';
+  return '<select name="shift"' + (plan ? ' style="font-weight:bold"' : '') + '><option value="">' + (scan ? 'ตามสแกน ' + esc(scan) : '-') + '</option>' +
+    (shifts || []).map(function (x) {
+      return '<option value="' + esc(x.code) + '"' + (x.code === plan ? ' selected' : '') + '>' + esc(x.code + ' ' + x.start + '-' + x.end) + '</option>';
+    }).join('') + '</select>';
+}
+
+function resetDay(i) {
+  if (!confirm('ล้างค่าที่แก้เองของวันนี้ กลับไปใช้ค่าจากเครื่องสแกน?')) return;
+  call('apiResetDay', $('r' + i).getAttribute('data-key')).then(function () { msg('คืนค่าแล้ว'); PAGES.days(); });
+}
+function saveDay(i) {
+  var tr = $('r' + i), f = {};
+  Array.prototype.forEach.call(tr.querySelectorAll('input,select'), function (el) { f[el.name] = el.type === 'checkbox' ? el.checked : el.value; });
+  call('apiSaveDay', tr.getAttribute('data-key'), f).then(function () { msg('บันทึกแล้ว'); PAGES.days(); });
+}
+
+/* ---------------------------------------------------------------- payroll of one person */
+PAGES.pay = function () {
+  if (!S.staffId && S.init.staff.length) S.staffId = S.init.staff[0].id;
+  call('apiPayroll', S.staffId, S.period).then(function (r) {
+    var s = r.sm;
+    function list(items, title, total) {
+      return '<div class="card"><b>' + title + '</b><table>' + items.map(function (x) { return '<tr><td>' + esc(x[0]) + '</td><td class="n">' + baht(x[1]) + '</td></tr>'; }).join('') +
+        '<tr><th>รวม</th><th class="n">' + baht(total) + '</th></tr></table></div>';
+    }
+    var kindName = { income: 'รายได้', deduct: 'รายการหัก', tax: 'ภาษี ณ ที่จ่าย' };
+    var h = '<h2>เงินเดือน ' + staffSelect() + ' <a class="l" onclick="go(\'days\')">&laquo; เวลารายวัน</a></h2>' +
+      '<p class="' + (s.status === 'พร้อม' ? 'ok' : 'warn') + '">' + esc(s.status) + '</p>' +
+      list(s.incomes, 'รายได้', s.gross) + list(s.deducts, 'รายการหัก', s.totalDeduct) +
+      '<div class="card"><b>เงินได้สุทธิ</b><h2>' + baht(s.net) + '</h2><span class="muted">ค่าจ้าง/วัน ' + baht(s.dayRate) + ' ต่อชั่วโมง ' + baht(s.hourly) + '</span></div>' +
+      '<h3>รายได้อื่น / รายการหักอื่น / ภาษี (รอบ ' + esc(S.period) + ')</h3><table><tr><th>ประเภท</th><th>รายการ</th><th class="n">จำนวนเงิน</th><th></th></tr>' +
+      r.items.map(function (a) { return '<tr><td>' + kindName[a.kind] + '</td><td>' + esc(a.label) + '</td><td class="n">' + baht(a.amount) + '</td><td><button onclick="delItem(' + a.id + ')">ลบ</button></td></tr>'; }).join('') +
+      '<tr><td><select id="ik"><option value="income">รายได้</option><option value="deduct">รายการหัก</option><option value="tax">ภาษี ณ ที่จ่าย</option></select></td>' +
+      '<td><input id="il" size="28" placeholder="เช่น ค่าคอมมิชชั่น, ค่าเสื้อ"></td><td><input id="ia" size="10"></td><td><button onclick="addItem()">เพิ่ม</button></td></tr></table>' +
+      '<h3>สลิป</h3><button onclick="makeSlip()"' + (s.status !== 'พร้อม' ? ' disabled' : '') + '>สร้างสลิป PDF</button>' +
+      (s.status !== 'พร้อม' ? ' <span class="muted">แก้รายการที่ต้องตรวจสอบก่อน</span>' : '') +
+      '<ul>' + r.slips.map(function (x) { return '<li><a target="_blank" href="https://drive.google.com/file/d/' + x.pdf_file_id + '/view">' + esc(x.doc_no) + '</a> ' + esc(x.created_at) + ' สุทธิ ' + baht(x.net) + ' — ' + esc(x.email_status) + '</li>'; }).join('') + '</ul>';
+    $('main').innerHTML = h;
+  });
+};
+function addItem() { call('apiAddItem', S.period, S.staffId, $('ik').value, $('il').value, $('ia').value).then(PAGES.pay); }
+function delItem(id) { call('apiDeleteItem', id).then(PAGES.pay); }
+function makeSlip() { call('apiCreateSlip', S.staffId, S.period).then(function (r) { msg('สร้างสลิปแล้ว ' + r.doc_no); PAGES.pay(); }); }
+
+/* ---------------------------------------------------------------- slips + email */
+PAGES.slips = function () {
+  call('apiSlips', S.period).then(function (rows) {
+    var h = '<h2>สลิปเงินเดือน และส่งอีเมล (รอบ ' + esc(S.period) + ')</h2>' +
+      '<p><button onclick="allSlips()">สร้างสลิปทุกคนที่สถานะพร้อม</button> <button onclick="sendSlips()">ส่งอีเมลทุกใบที่ยังไม่ส่ง</button></p>' +
+      '<div class="card"><b>ไฟล์โอนเงินเดือน</b> ธนาคาร <select id="bk">' + S.init.banks.map(function (b) { return '<option value="' + b[0] + '">' + esc(b[1]) + '</option>'; }).join('') + '</select>' +
+      ' บริษัท <select id="bc"><option value="">ทุกบริษัท</option>' + companyOptions('') + '</select>' +
+      ' <button onclick="bankFile(false)">ดูรายการ</button> <button onclick="bankFile(true)">สร้างไฟล์ CSV</button><div id="bkout"></div></div>' +
+      '<table><tr><th>เลขที่</th><th>ชื่อ-สกุล</th><th class="n">รวมรายได้</th><th class="n">รวมหัก</th><th class="n">สุทธิ</th><th>PDF</th><th>อีเมล</th><th>สถานะ</th><th></th></tr>';
+    if (!rows.length) h += '<tr><td colspan="9" class="muted">ยังไม่มีสลิปในรอบนี้</td></tr>';
+    rows.forEach(function (s) {
+      h += '<tr><td>' + esc(s.doc_no) + '</td><td>' + esc(s.name) + '</td><td class="n">' + baht(s.gross) + '</td><td class="n">' + baht(s.deductions) + '</td><td class="n">' + baht(s.net) + '</td>' +
+        '<td><a target="_blank" href="' + esc(s.url) + '">เปิด</a></td><td>' + esc(s.email || '-') + '</td><td>' + esc(s.email_status) + ' ' + esc(s.sent_at) + '</td>' +
+        '<td><button onclick="sendSlips(' + s.id + ',\'' + esc(s.email) + '\')"' + (s.email ? '' : ' disabled') + '>ส่ง</button></td></tr>';
+    });
+    $('main').innerHTML = h + '</table>';
+  });
+};
+function bankFile(save) {
+  call('apiBankFile', S.period, $('bk').value, $('bc').value, save).then(function (r) {
+    var h = (r.locked ? '' : '<p class="warn">รอบนี้ยังไม่ได้ปิด ยอดอาจเปลี่ยนถ้ามีการแก้ไข ควรปิดรอบก่อนส่งไฟล์ให้ธนาคาร</p>') +
+      (r.url ? '<p class="ok">สร้างไฟล์แล้ว: <a target="_blank" href="' + esc(r.url) + '">' + esc(r.fileName) + '</a> (เปิดแล้วกด ดาวน์โหลด)</p>' : '') +
+      '<table><tr><th>#</th><th>รหัส</th><th>ชื่อ</th><th>เลขบัญชี</th><th class="n">จำนวนเงิน</th></tr>' +
+      r.rows.map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.emp_code) + '</td><td>' + esc(x.name) + '</td><td>' + esc(x.account) + '</td><td class="n">' + baht(x.amount) + '</td></tr>'; }).join('') +
+      '<tr><th colspan="4">รวม ' + r.rows.length + ' รายการ (' + esc(r.bank) + ')</th><th class="n">' + baht(r.total) + '</th></tr></table>' +
+      (r.other.length ? '<p class="muted">ใช้ธนาคารอื่น ' + r.other.length + ' คน: ' + r.other.map(function (x) { return esc(x.name + ' (' + x.bank + ')'); }).join(', ') + '</p>' : '') +
+      (r.problems.length ? '<p class="warn">ต้องแก้ข้อมูลพนักงาน: ' + r.problems.map(esc).join(' | ') + '</p>' : '') +
+      '<p class="muted">คอลัมน์ในไฟล์: ลำดับ, เลขที่บัญชี, ชื่อบัญชี, จำนวนเงิน, รหัสพนักงาน ถ้าระบบธนาคารต้องการรูปแบบอื่น ให้คัดลอกไปวางในไฟล์ต้นแบบของธนาคาร</p>';
+    $('bkout').innerHTML = h;
+  });
+}
+function allSlips() {
+  call('apiCreateAllSlips', S.period).then(function (r) {
+    msg('สร้างสลิป ' + r.ok + ' ใบ' + (r.skipped.length ? '\nข้าม ' + r.skipped.length + ' คน:\n' + r.skipped.join('\n') : ''), r.skipped.length ? 'err' : 'ok');
+    PAGES.slips();
+  });
+}
+function sendSlips(id, email) {
+  if (!confirm(id ? 'ส่งสลิปให้ ' + email + ' ?' : 'ส่งอีเมลสลิปทุกใบที่ยังไม่ได้ส่ง ในรอบ ' + S.period + ' ?')) return;
+  call('apiSendSlips', S.period, id || '').then(function (r) {
+    msg('ส่งอีเมล ' + r.ok + ' ฉบับ (โควต้าวันนี้เหลือ ' + r.quotaLeft + ')' + (r.failed.length ? '\nไม่สำเร็จ:\n' + r.failed.join('\n') : ''), r.failed.length ? 'err' : 'ok');
+    PAGES.slips();
+  });
+}
+
+/* ---------------------------------------------------------------- import */
+PAGES.import = function () {
+  var h = '<h2>นำเข้าไฟล์จากเครื่องสแกนนิ้ว</h2><div class="card"><p><input type="file" id="file" accept=".xlsx,.xls"></p>' +
+    '<p>บริษัทของพนักงานใหม่ <select id="icomp">' + companyOptions('') + '</select></p><button onclick="runImport()">นำเข้า</button>' +
+    '<p class="muted">นำเข้าไฟล์เดิมซ้ำได้ วันที่ซ้ำจะเขียนทับเฉพาะข้อมูลจากเครื่องสแกน ค่าที่แก้มือไว้ไม่หาย</p></div><div id="ires"></div><h3>ประวัติการนำเข้า</h3><div id="ilog"></div>';
+  $('main').innerHTML = h;
+  call('apiImportLog').then(function (rows) {
+    $('ilog').innerHTML = '<table><tr><th>เวลา</th><th>ไฟล์</th><th class="n">พนักงาน</th><th class="n">วัน</th><th>ปัญหา</th></tr>' + rows.map(function (r) {
+      var n = r.issues ? r.issues.split('\n').length : 0;
+      return '<tr><td>' + esc(r.at) + '</td><td>' + esc(r.file) + '</td><td class="n">' + esc(r.employees) + '</td><td class="n">' + esc(r.days) + '</td>' +
+        '<td><details><summary>' + n + ' รายการ</summary><pre>' + esc(r.issues) + '</pre></details></td></tr>';
+    }).join('') + '</table>';
+  });
+};
+function runImport() {
+  var f = $('file').files[0];
+  if (!f) { msg('ยังไม่ได้เลือกไฟล์', 'err'); return; }
+  if (typeof XLSX === 'undefined') { msg('โหลดตัวอ่าน xlsx ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่', 'err'); return; }
+  var reader = new FileReader();
+  reader.onload = function (e) {
+    var wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+    var rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
+    call('apiImportScan', rows, f.name, $('icomp').value).then(function (r) {
+      msg('นำเข้าเสร็จ: พนักงาน ' + r.employees + ' คน (ใหม่ ' + r.newStaff + ') ' + r.days + ' วัน');
+      $('ires').innerHTML = '<h3>ปัญหา ' + r.issues.length + ' รายการ</h3><ul>' + r.issues.map(function (i) { return '<li>' + esc(i) + '</li>'; }).join('') + '</ul>';
+      return reload();
+    });
+  };
+  reader.readAsArrayBuffer(f);
+}
+
+/* ---------------------------------------------------------------- reports + loans */
+PAGES.reports = function () {
+  var year = S.period.substr(0, 4);
+  var comp = '<option value="">ทุกบริษัท</option>' + companyOptions('');
+  var h = '<h2>รายงาน (รอบ ' + esc(S.period) + ')</h2><p class="muted">ยอดมาจากสลิปล่าสุดของแต่ละคน สร้างสลิปและปิดรอบก่อนทำรายงาน ไฟล์ CSV ใช้ตรวจและคีย์ลงเว็บประกันสังคม / กรมสรรพากร</p>' +
+    '<div class="card blk"><b>ประกันสังคม สปส.1-10</b> บริษัท <select id="rs_c">' + comp + '</select> <button onclick="ssoRep(false)">ดู</button> <button onclick="ssoRep(true)">สร้าง CSV</button><div id="rs_o"></div></div>' +
+    '<div class="card blk"><b>ภ.ง.ด.1</b> บริษัท <select id="rp_c">' + comp + '</select> <button onclick="pndRep(false)">ดู</button> <button onclick="pndRep(true)">สร้าง CSV</button><div id="rp_o"></div></div>' +
+    '<div class="card blk"><b>หนังสือรับรอง 50 ทวิ</b> ปี <input id="rc_y" size="5" value="' + year + '"> บริษัท <select id="rc_c">' + comp + '</select> ' +
+    'พนักงาน <select id="rc_s"><option value="">ทุกคน</option>' + S.init.staff.map(function (x) { return '<option value="' + x.id + '">' + esc(x.name) + '</option>'; }).join('') + '</select>' +
+    ' <button onclick="cert50()">สร้าง PDF</button><div id="rc_o"></div></div>' +
+    '<div class="card blk"><b>เงินกู้ / เบิกล่วงหน้า</b> (หักจากเงินเดือนอัตโนมัติทุกรอบ ตั้งแต่รอบเริ่มหัก จนครบ)<div id="ln_o"></div>' +
+    '<p>พนักงาน <select id="ln_s">' + S.init.staff.map(function (x) { return '<option value="' + x.id + '">' + esc(x.name) + '</option>'; }).join('') + '</select>' +
+    ' ประเภท <select id="ln_k"><option>เงินกู้</option><option>เบิกเงินล่วงหน้า</option></select>' +
+    ' ยอด <input id="ln_a" size="8"> หักงวดละ <input id="ln_i" size="8" placeholder="ว่าง = หักครั้งเดียว"> เริ่มรอบ <input id="ln_p" size="8" value="' + esc(S.period) + '">' +
+    ' หมายเหตุ <input id="ln_n" size="14"> <button onclick="addLoan()">เพิ่ม</button></p></div>';
+  $('main').innerHTML = h;
+  loadLoans();
+};
+function repTable(head, rows) {
+  return '<table><tr>' + head.map(function (x) { return '<th>' + x + '</th>'; }).join('') + '</tr>' + rows.map(function (r) {
+    return '<tr>' + r.map(function (x) { return '<td' + (typeof x === 'number' ? ' class="n"' : '') + '>' + (typeof x === 'number' ? baht(x) : esc(x)) + '</td>'; }).join('') + '</tr>';
+  }).join('') + '</table>';
+}
+function fileLink(r) { return r.url ? '<p class="ok">สร้างไฟล์แล้ว: <a target="_blank" href="' + esc(r.url) + '">' + esc(r.fileName) + '</a></p>' : ''; }
+function ssoRep(save) {
+  call('apiSsoReport', S.period, $('rs_c').value, save).then(function (r) {
+    $('rs_o').innerHTML = fileLink(r) + repTable(['เลขบัตร', 'ชื่อ', 'นามสกุล', 'ค่าจ้าง', 'ลูกจ้าง', 'นายจ้าง', 'ตรวจ'],
+      r.rows.map(function (x) { return [x.id_card, x.first, x.last, x.wage, x.sso, x.employer, x.problem]; })
+        .concat([['', '', 'รวม ' + r.rows.length + ' คน', r.totalWage, r.totalEmployee, r.totalEmployer, 'นำส่งรวม ' + baht(r.total)]]));
+  });
+}
+function pndRep(save) {
+  call('apiPnd1Report', S.period, $('rp_c').value, save).then(function (r) {
+    $('rp_o').innerHTML = fileLink(r) + repTable(['เลขผู้เสียภาษี', 'ชื่อ', 'นามสกุล', 'วันที่จ่าย', 'เงินได้', 'ภาษีที่หัก'],
+      r.rows.map(function (x) { return [x.id_card, x.first, x.last, dmy(x.paid_date), x.income, x.tax]; })
+        .concat([['', '', 'รวม ' + r.rows.length + ' คน', '', r.totalIncome, r.totalTax]]));
+  });
+}
+function cert50() {
+  call('apiCert50', $('rc_y').value, $('rc_s').value, $('rc_c').value).then(function (rows) {
+    $('rc_o').innerHTML = '<p class="ok">สร้าง ' + rows.length + ' ใบ ในโฟลเดอร์ HR Payslips/50ทวิ ' + esc($('rc_y').value) + '</p>' +
+      '<table><tr><th>ชื่อ</th><th class="n">เงินได้ทั้งปี</th><th class="n">ภาษี</th><th class="n">ประกันสังคม</th><th>เดือน</th><th></th></tr>' +
+      rows.map(function (x) { return '<tr><td>' + esc(x.name) + '</td><td class="n">' + baht(x.income) + '</td><td class="n">' + baht(x.tax) + '</td><td class="n">' + baht(x.sso) + '</td><td>' + x.months + '</td><td><a target="_blank" href="' + esc(x.url) + '">PDF</a></td></tr>'; }).join('') + '</table>';
+  });
+}
+function loadLoans() {
+  call('apiLoans', '').then(function (rows) {
+    $('ln_o').innerHTML = rows.length ? '<table><tr><th>พนักงาน</th><th>ประเภท</th><th class="n">ยอด</th><th class="n">งวดละ</th><th>เริ่มรอบ</th><th class="n">คงเหลือ (ถึงรอบปัจจุบัน)</th><th>สถานะ</th><th>หมายเหตุ</th><th></th></tr>' +
+      rows.map(function (l) { return '<tr class="' + (l.status === 'ปิด' ? 'off' : '') + '"><td>' + esc(l.name) + '</td><td>' + esc(l.kind) + '</td><td class="n">' + baht(l.amount) + '</td><td class="n">' + baht(l.installment) + '</td><td>' + esc(l.start_period) +
+        '</td><td class="n">' + baht(l.left) + '</td><td>' + esc(l.status) + '</td><td>' + esc(l.note) + '</td><td>' + (l.status === 'ปิด' ? '' : '<button onclick="closeLoan(' + l.id + ')">ปิด (หยุดหัก)</button>') + '</td></tr>'; }).join('') + '</table>'
+      : '<p class="muted">ยังไม่มีรายการ</p>';
+  });
+}
+function addLoan() {
+  call('apiSaveLoan', { staff_id: $('ln_s').value, kind: $('ln_k').value, amount: $('ln_a').value, installment: $('ln_i').value, start_period: $('ln_p').value.trim(), note: $('ln_n').value })
+    .then(function () { msg('เพิ่มแล้ว'); loadLoans(); });
+}
+function closeLoan(id) {
+  if (!confirm('ปิดรายการนี้ หยุดหักตั้งแต่รอบที่ยังไม่ออกสลิป?')) return;
+  call('apiCloseLoan', id).then(loadLoans);
+}
+
+/* ---------------------------------------------------------------- staff */
+var STAFF_FIELDS = [['emp_code', 'รหัสพนักงาน (เช่น CSCP-3001)'], ['scan_id', 'รหัสในเครื่องสแกน'], ['name', 'ชื่อ-สกุล'], ['nickname', 'ชื่อเล่น'],
+  ['department', 'ฝ่าย'], ['position', 'ตำแหน่ง'], ['company_code', 'บริษัท'], ['pay_type', 'ประเภทการจ้าง'], ['level', 'เลเวลเงินเดือน (รายเดือน)'], ['base_salary', 'ฐานเงินเดือน (ใช้เมื่อไม่เลือกเลเวล)'],
+  ['daily_rate', 'ค่าแรงรายวัน (รายวัน)'], ['email', 'อีเมล (ส่งสลิป)'], ['bank_code', 'ธนาคาร (รับเงินเดือน)'], ['bank_account', 'เลขบัญชีธนาคาร'], ['tax_allowance', 'ลดหย่อนภาษีเพิ่มเติม (บาท/ปี) เช่น คู่สมรส บุตร ประกัน'], ['pvd_rate', 'กองทุนสำรองเลี้ยงชีพ: พนักงานสะสม % (ว่าง = ไม่เป็นสมาชิก)'], ['pvd_employer_rate', 'กองทุนสำรองเลี้ยงชีพ: บริษัทสมทบ %'], ['start_date', 'วันเริ่มงาน (ถ้าเข้ากลางรอบ)'],
+  ['end_date', 'วันสิ้นสุดงาน / สิ้นสุดสัญญา'], ['end_reason', 'เหตุผลการออก (มีผลกับค่าชดเชย)'], ['sso', 'หักประกันสังคม'], ['active', 'ยังทำงานอยู่'],
+  ['id_card', 'เลขบัตรประชาชน'], ['birth_date', 'วันเกิด'], ['phone', 'เบอร์โทร'], ['address', 'ที่อยู่'], ['emergency_contact', 'ผู้ติดต่อฉุกเฉิน (ชื่อ / เบอร์)'],
+  ['contract_type', 'ประเภทสัญญา'], ['probation_end', 'วันครบทดลองงาน'], ['manager_id', 'หัวหน้างาน'], ['doc_folder_url', 'ลิงก์โฟลเดอร์เอกสาร (Drive)']];
+var STAFF = [], LEVELS = [];
+PAGES.staff = function () {
+  call('apiStaff').then(function (r) {
+    STAFF = r.staff;
+    LEVELS = r.levels;
+    var lv = {};
+    LEVELS.forEach(function (l) { lv[l.level] = l.base_salary; });
+    var comp = {};
+    r.companies.forEach(function (c) { comp[c.code] = c.name; });
+    var h = '<h2>พนักงาน <button onclick="editStaff()">+ เพิ่มพนักงาน</button></h2><div id="sedit"></div><div id="sdetail"></div>' +
+      '<table><tr><th>รหัส</th><th>รหัสสแกน</th><th>ชื่อ-สกุล</th><th>ตำแหน่ง</th><th>บริษัท</th><th>ประเภท</th><th>เลเวล</th><th class="n">ฐาน / ค่าแรง</th><th>อีเมล</th><th>ประกันสังคม</th><th></th></tr>';
+    STAFF.forEach(function (s, i) {
+      h += '<tr class="' + (s.active === '0' ? 'off' : '') + '"><td>' + esc(s.emp_code) + '</td><td>' + esc(s.scan_id) + '</td><td>' + esc(s.name) + (s.nickname ? ' (' + esc(s.nickname) + ')' : '') + '</td>' +
+        '<td>' + esc(s.position) + '</td><td>' + (comp[s.company_code] ? esc(comp[s.company_code]) : '<span class="warn">ยังไม่ระบุ</span>') + '</td><td>' + esc(s.pay_type) + '</td>' +
+        '<td>' + esc(s.pay_type === 'รายวัน' ? '' : s.level) + '</td>' +
+        '<td class="n">' + baht(s.pay_type === 'รายวัน' ? s.daily_rate : (s.level ? lv[s.level] : s.base_salary)) + '</td><td>' + esc(s.email) + '</td><td>' + (s.sso === '0' ? 'ไม่' : 'ใช่') + '</td>' +
+        '<td><a class="l" onclick="editStaff(' + i + ')">แก้ไข</a> | <a class="l" onclick="staffDetail(\'' + s.id + '\',\'' + esc(s.name).replace(/'/g, '') + '\')">ประวัติ</a></td></tr>';
+    });
+    $('main').innerHTML = h + '</table>';
+  });
+};
+function editStaff(i) {
+  var s = i == null ? { pay_type: 'รายเดือน', sso: '1', active: '1' } : STAFF[i];
+  var h = '<div class="card"><b>' + (s.id ? 'แก้ไข' : 'เพิ่ม') + 'พนักงาน</b>';
+  STAFF_FIELDS.forEach(function (f) {
+    var k = f[0], v = s[k] || '', input;
+    if (k === 'company_code') input = '<select id="sf_' + k + '">' + companyOptions(v) + '</select>';
+    else if (k === 'pay_type') input = '<select id="sf_' + k + '">' + ['รายเดือน', 'รายวัน'].map(function (t) { return '<option' + (t === v ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select>';
+    else if (k === 'level') input = '<select id="sf_level"><option value="">- ไม่ใช้เลเวล (กรอกฐานเอง) -</option>' + LEVELS.map(function (l) {
+      return '<option value="' + esc(l.level) + '"' + (l.level === v ? ' selected' : '') + '>' + esc(l.level) + ' = ' + baht(l.base_salary) + '</option>';
+    }).join('') + '</select>';
+    else if (k === 'contract_type') input = '<select id="sf_contract_type">' + ['', 'ประจำ', 'ทดลองงาน', 'สัญญาจ้างมีกำหนด', 'พาร์ทไทม์'].map(function (t) { return '<option' + (t === v ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select>';
+    else if (k === 'manager_id') input = '<select id="sf_manager_id"><option value="">-</option>' + STAFF.filter(function (x) { return x.id !== s.id; }).map(function (x) {
+      return '<option value="' + x.id + '"' + (x.id === v ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select>';
+    else if (k === 'end_reason') input = '<select id="sf_end_reason">' + ['', 'ลาออก', 'เลิกจ้าง', 'เลิกจ้างมีความผิด', 'ครบสัญญา'].map(function (t) {
+      return '<option' + (t === v ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select> <span class="muted">เลิกจ้าง = ได้ค่าชดเชย, มีความผิด = ไม่ได้ค่าชดเชยและค่าพักร้อน</span>';
+    else if (k === 'bank_code') input = '<select id="sf_bank_code"><option value="">-</option>' + S.init.banks.map(function (b) {
+      return '<option value="' + b[0] + '"' + (b[0] === v ? ' selected' : '') + '>' + esc(b[1]) + '</option>'; }).join('') + '</select>';
+    else if (k === 'sso' || k === 'active') input = '<input type="checkbox" id="sf_' + k + '"' + (v !== '0' ? ' checked' : '') + '>';
+    else input = '<input id="sf_' + k + '" size="36" value="' + esc(v) + '"' + (/date|_end$/.test(k) ? ' type="date"' : '') + '>';
+    h += '<p><label class="f">' + f[1] + '</label>' + input + '</p>';
+  });
+  h += '<button onclick="saveStaff(' + (s.id ? "'" + s.id + "'" : "''") + ')">บันทึก</button> <button onclick="$(\'sedit\').innerHTML=\'\'">ยกเลิก</button></div>';
+  $('sedit').innerHTML = h;
+  window.scrollTo(0, 0);
+}
+function saveStaff(id) {
+  var o = { id: id };
+  STAFF_FIELDS.forEach(function (f) {
+    var el = $('sf_' + f[0]);
+    o[f[0]] = el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value.trim();
+  });
+  ['base_salary', 'daily_rate'].forEach(function (k) { o[k] = o[k].replace(/,/g, ''); });
+  call('apiSaveStaff', o).then(function () { msg('บันทึกแล้ว'); reload().then(PAGES.staff); });
+}
+
+/* ---------------------------------------------------------------- leave balance */
+PAGES.leave = function () {
+  var year = (S.leaveYear = S.leaveYear || new Date().getFullYear());
+  call('apiLeaveBalance', year).then(function (r) {
+    var h = '<h2>สิทธิ์ลา ปี <input type="number" value="' + year + '" style="width:70px" onchange="S.leaveYear=this.value;PAGES.leave()"></h2>' +
+      '<table><tr><th>ชื่อ-สกุล</th>' + r.kinds.map(function (k) { return '<th class="n">' + esc(k.name) + '<br><span class="muted">ใช้ / สิทธิ์ / เหลือ</span></th>'; }).join('') + '</tr>';
+    r.rows.forEach(function (row) {
+      h += '<tr><td>' + esc(row.name) + '</td>' + r.kinds.map(function (k) {
+        var u = row.used[k.name] || 0, q = row.quota[k.name], x = row.extra[k.name];
+        if (q == null) return '<td class="n">' + u + ' / ไม่จำกัด</td>';
+        return '<td class="n' + (row.left[k.name] < 0 ? ' warn' : '') + '">' + u + ' / ' + q + (x ? ' <span class="muted">(+' + x + ')</span>' : '') + ' / ' + row.left[k.name] + '</td>';
+      }).join('') + '</tr>';
+    });
+    h += '</table><h3>ปรับสิทธิ์ลารายคน (ปี ' + year + ')</h3><p class="muted">ใส่จำนวนวันที่เพิ่ม ใส่ติดลบเพื่อลด เช่น -1</p>' +
+      '<table><tr><th>พนักงาน</th><th>ประเภทการลา</th><th class="n">วัน</th><th>เหตุผล</th><th>ผู้ปรับ / เวลา</th><th></th></tr>' +
+      r.adjusts.map(function (a) {
+        return '<tr><td>' + esc(a.staff_name) + '</td><td>' + esc(a.leave_name) + '</td><td class="n">' + esc(a.days) + '</td><td>' + esc(a.reason) + '</td>' +
+          '<td class="muted">' + esc(a.by) + ' ' + esc(a.at) + '</td><td><button onclick="delAdj(' + a.id + ')">ลบ</button></td></tr>';
+      }).join('') +
+      '<tr><td><select id="aj_s">' + S.init.staff.map(function (s) { return '<option value="' + s.id + '">' + esc(s.code) + ' ' + esc(s.name) + '</option>'; }).join('') + '</select></td>' +
+      '<td><select id="aj_k">' + r.kinds.filter(function (k) { return k.quota_days !== ''; }).map(function (k) { return '<option>' + esc(k.name) + '</option>'; }).join('') + '</select></td>' +
+      '<td><input id="aj_d" size="4"></td><td><input id="aj_r" size="28" placeholder="เช่น อายุงานครบ 3 ปี"></td><td></td><td><button onclick="addAdj()">เพิ่ม</button></td></tr></table>';
+    $('main').innerHTML = h;
+  });
+};
+function addAdj() { call('apiAddLeaveAdjust', String(S.leaveYear), $('aj_s').value, $('aj_k').value, $('aj_d').value, $('aj_r').value).then(function () { msg('บันทึกแล้ว'); PAGES.leave(); }); }
+function delAdj(id) { if (confirm('ลบรายการปรับสิทธิ์นี้?')) call('apiDeleteLeaveAdjust', id).then(PAGES.leave); }
+
+/* ---------------------------------------------------------------- dashboard */
+PAGES.dash = function () {
+  call('apiDashboard', S.period).then(function (d) {
+    var t = d.totals;
+    function stat(k, v, unit, sub, cls) {
+      return '<div class="stat ' + (cls || '') + '"><div class="k">' + k + '</div><div class="v">' + v + (unit ? '<small>' + unit + '</small>' : '') + '</div>' + (sub ? '<div class="s">' + sub + '</div>' : '') + '</div>';
+    }
+    function list(title, rows) {
+      return '<div class="card"><b>' + title + '</b>' + (rows.length ? '<ul>' + rows.map(function (r) {
+        return '<li>' + esc(r.name) + '<span class="muted" style="float:right;font-family:var(--mono)">' + esc(dmy(r.date) || r.date) + '</span></li>'; }).join('') + '</ul>' : '<p class="muted">ไม่มี</p>') + '</div>';
+    }
+    var pct = d.headcount ? Math.round(t.ready / d.headcount * 100) : 0;
+    var h = '<h2>ภาพรวม รอบ <span style="font-family:var(--mono);font-weight:500">' + esc(d.period) + '</span></h2>' +
+      '<div class="stats">' +
+      stat('ยอดสุทธิที่ต้องจ่าย', baht(t.net), 'บาท', 'ค่าจ้างรวม ' + baht(t.gross) + ' · ประกันสังคม ' + baht(t.sso), 'hero') +
+      stat('พร้อมออกสลิป', t.ready + '<small>/ ' + d.headcount + ' คน</small>', '', (t.noData ? '<span class="warn">วันไม่มีข้อมูล ' + t.noData + ' วัน</span>' : 'ข้อมูลครบ') +
+        '<div class="bar"><i style="width:' + pct + '%"></i></div>') +
+      stat('พนักงาน', d.headcount, 'คน', 'เข้าใหม่ปีนี้ ' + d.hires + ' · ออก ' + d.leavers + ' · turnover ' + d.turnoverPct + '%') +
+      stat('โอทีรวม', hm(t.otMin), 'ชม.') + stat('มาสาย', t.lateCount, 'ครั้ง') + stat('วันลา', t.leaveDays, 'วัน') +
+      stat('คำขอรออนุมัติ', '<a class="l" style="border:none" onclick="go(\'requests\')">' + d.pendingRequests + '</a>', 'รายการ') +
+      stat('ตำแหน่งเปิดรับ', '<a class="l" style="border:none" onclick="go(\'recruit\')">' + d.openJobs + '</a>', 'ตำแหน่ง',
+        Object.keys(d.candidateStages).map(function (k) { return esc(k) + ' ' + d.candidateStages[k]; }).join(' · ')) +
+      '</div>' + costCard(d) + '<div class="cols"><div class="card"><b>แยกตามบริษัท</b><table style="width:100%"><tr><th>บริษัท</th><th class="n">คน</th><th class="n">ค่าจ้างรวม</th><th class="n">สุทธิ</th><th class="n">โอที</th></tr>' +
+      Object.keys(d.byCompany).map(function (k) { var b = d.byCompany[k]; return '<tr><td>' + esc(k) + '</td><td class="n">' + b.headcount + '</td><td class="n">' + baht(b.gross) + '</td><td class="n">' + baht(b.net) + '</td><td class="n">' + hm(b.otMin) + '</td></tr>'; }).join('') +
+      '</table></div>' + list('ครบทดลองงานใน 30 วัน', d.probation) + list('สิ้นสุดสัญญาใน 30 วัน', d.contracts) + list('วันเกิดเดือนนี้', d.birthdays) + '</div>';
+    $('main').innerHTML = h;
+  });
+};
+
+/** Company cost of the period: pay, OT, and employer contributions (SSO, Employee Welfare Fund, provident fund). */
+function costCard(d) {
+  var key = S.costCo && d.costs[S.costCo] ? S.costCo : 'ALL', o = d.costs[key];
+  var opts = Object.keys(d.costs).map(function (k) {
+    return '<option value="' + esc(k) + '"' + (k === key ? ' selected' : '') + '>' + esc(d.costs[k].name) + '</option>'; }).join('');
+  function row(label, ee, er, note) {
+    return '<tr><td>' + label + (note ? '<div class="muted" style="font-size:12px">' + note + '</div>' : '') + '</td>' +
+      '<td class="n">' + (ee === null ? '' : baht(ee)) + '</td><td class="n">' + (er === null ? '' : baht(er)) + '</td>' +
+      '<td class="n">' + (ee === null ? '' : baht((ee || 0) + (er || 0))) + '</td></tr>';
+  }
+  function pay(label, v) { return '<tr><td>' + label + '</td><td class="n"></td><td class="n">' + baht(v) + '</td><td class="n"></td></tr>'; }
+  var ewfNote;
+  if (!d.ewf.start || d.period < d.ewf.start) ewfNote = 'เริ่มหักรอบ ' + esc(d.ewf.start || '-');
+  else if (key === 'ALL') ewfNote = 'ลูกจ้าง ' + d.ewf.rate + '% นายจ้าง ' + d.ewf.employerRate + '% · ' + o.ewfStaff + ' คน · เฉพาะบริษัทที่มี ' + d.ewf.min + ' คนขึ้นไป';
+  else if (!o.ewfApplies) ewfNote = 'บริษัทนี้มี ' + o.staffInPeriod + ' คน ยังไม่ถึง ' + d.ewf.min + ' คน ไม่ต้องจ่าย';
+  else ewfNote = 'ลูกจ้าง ' + d.ewf.rate + '% นายจ้าง ' + d.ewf.employerRate + '% · ' + o.ewfStaff + ' คน (สมาชิกกองทุนสำรองฯ ไม่ต้องจ่าย)';
+  return '<div class="card"><b>ค่าใช้จ่ายบริษัทรอบนี้</b> <select onchange="S.costCo=this.value;PAGES.dash()">' + opts + '</select>' +
+    '<span class="muted"> · ' + o.headcount + ' คน</span>' +
+    '<table style="width:100%;margin-top:8px"><tr><th>รายการ</th><th class="n">หักจากพนักงาน</th><th class="n">บริษัทจ่าย</th><th class="n">นำส่งรวม</th></tr>' +
+    pay('เงินเดือน / ค่าแรง (หลังหักลาไม่รับค่าจ้าง)', o.salaryPay) +
+    pay('ค่าล่วงเวลา (OT)', o.otPay) +
+    pay('รายได้อื่น (วันหยุด เบี้ยขยัน ค่าชดเชย รายการเพิ่ม)', o.otherPay) +
+    row('ประกันสังคม', o.sso, o.ssoEmployer) +
+    row('กองทุนสงเคราะห์ลูกจ้าง', o.ewf, o.ewfEmployer, ewfNote) +
+    row('กองทุนสำรองเลี้ยงชีพ', o.pvd, o.pvdEmployer, o.pvdStaff + ' คนเป็นสมาชิก') +
+    '<tr><td><b>รวมค่าใช้จ่ายบริษัท</b><div class="muted" style="font-size:12px">ค่าจ้าง + เงินสมทบฝั่งบริษัท</div></td><td class="n"></td><td class="n"><b>' + baht(o.employerCost) + '</b></td><td class="n"></td></tr>' +
+    '<tr><td>ยอดโอนเข้าบัญชีพนักงาน (สุทธิ)</td><td class="n"></td><td class="n">' + baht(o.net) + '</td><td class="n"></td></tr>' +
+    '</table></div>';
+}
+
+/* ---------------------------------------------------------------- requests */
+PAGES.requests = function () {
+  var st = S.reqStatus == null ? 'รออนุมัติ' : S.reqStatus;
+  call('apiRequests', st).then(function (r) {
+    var h = '<h2>คำขอลา / เบิกสวัสดิการ</h2><p>สถานะ <select onchange="S.reqStatus=this.value;PAGES.requests()">' +
+      ['รออนุมัติ', 'อนุมัติ', 'ไม่อนุมัติ', 'ยกเลิก', ''].map(function (x) { return '<option value="' + x + '"' + (x === st ? ' selected' : '') + '>' + (x || 'ทั้งหมด') + '</option>'; }).join('') +
+      '</select> <span class="muted">อนุมัติลา = ลงประเภทลาในเวลารายวันให้เอง | อนุมัติสวัสดิการ = เพิ่มเป็นรายได้ในรอบที่เลือก</span></p>' +
+      '<table><tr><th>#</th><th>ยื่นเมื่อ</th><th>พนักงาน</th><th>ประเภท</th><th>รายละเอียด</th><th>สถานะ</th><th>จัดการ</th></tr>';
+    r.rows.forEach(function (q) {
+      var det = q.type === 'leave' ? esc(q.leave_name) + ' ' + dmy(q.date_from) + (q.date_to !== q.date_from ? ' - ' + dmy(q.date_to) : '')
+        : esc(q.welfare_name) + ' ' + baht(q.amount) + ' <span class="muted">(ใช้ไปปีนี้ ' + baht(q.used_this_year) + ')</span>';
+      h += '<tr><td>' + q.id + '</td><td>' + esc(q.created_at) + '<br><span class="muted">' + esc(q.created_by) + '</span></td><td>' + esc(q.staff_name) + '</td>' +
+        '<td>' + (q.type === 'leave' ? 'ลา' : 'สวัสดิการ') + '</td><td>' + det + (q.detail ? '<br><span class="muted">' + esc(q.detail) + '</span>' : '') + '</td>' +
+        '<td>' + esc(q.status) + (q.decided_by ? '<br><span class="muted">' + esc(q.decided_by) + ' ' + esc(q.decided_at) + ' ' + esc(q.decision_note) + '</span>' : '') + '</td><td>' +
+        (q.status === 'รออนุมัติ' ? '<input id="dn' + q.id + '" placeholder="หมายเหตุ" size="12"> ' +
+          (q.type === 'welfare' ? 'รอบ <input id="dp' + q.id + '" size="7" value="' + esc(S.period) + '"> ' : '') +
+          '<button onclick="decide(' + q.id + ',true)">อนุมัติ</button> <button onclick="decide(' + q.id + ',false)">ไม่อนุมัติ</button>' : '') + '</td></tr>';
+    });
+    h += '</table><h3>ยื่นคำขอแทนพนักงาน</h3><div class="card">' +
+      '<select id="nq_s">' + S.init.staff.map(function (s) { return '<option value="' + s.id + '">' + esc(s.code) + ' ' + esc(s.name) + '</option>'; }).join('') + '</select> ' +
+      '<select id="nq_t" onchange="$(\'nq_l\').style.display=this.value===\'leave\'?\'inline\':\'none\';$(\'nq_w\').style.display=this.value===\'leave\'?\'none\':\'inline\'"><option value="leave">ลา</option><option value="welfare">สวัสดิการ</option></select> ' +
+      '<span id="nq_l"><select id="nq_lk">' + S.init.leaveKinds.map(function (k) { return '<option>' + esc(k.name) + '</option>'; }).join('') + '</select> ' +
+      '<input type="date" id="nq_f"> ถึง <input type="date" id="nq_to"></span>' +
+      '<span id="nq_w" style="display:none"><select id="nq_wk">' + r.welfareKinds.map(function (k) { return '<option>' + esc(k.name) + '</option>'; }).join('') + '</select> <input id="nq_a" size="8" placeholder="บาท"></span> ' +
+      '<input id="nq_d" placeholder="รายละเอียด" size="20"> <button onclick="newReq()">บันทึก</button></div>';
+    $('main').innerHTML = h;
+  });
+};
+function decide(id, ok) {
+  if (!confirm((ok ? 'อนุมัติ' : 'ไม่อนุมัติ') + ' คำขอ #' + id + ' ?')) return;
+  call('apiDecideRequest', id, ok, $('dn' + id).value, $('dp' + id) ? $('dp' + id).value : '').then(function () { msg('บันทึกแล้ว'); PAGES.requests(); });
+}
+function newReq() {
+  var t = $('nq_t').value;
+  call('apiCreateRequest', { type: t, staff_id: $('nq_s').value, leave_name: $('nq_lk').value, date_from: $('nq_f').value, date_to: $('nq_to').value || $('nq_f').value,
+    welfare_name: $('nq_wk').value, amount: $('nq_a').value, detail: $('nq_d').value }).then(function () { msg('บันทึกคำขอแล้ว'); S.reqStatus = 'รออนุมัติ'; PAGES.requests(); });
+}
+
+/* ---------------------------------------------------------------- recruitment */
+var REC = null;
+PAGES.recruit = function () {
+  call('apiRecruit').then(function (r) {
+    REC = r;
+    var jobName = {};
+    r.jobs.forEach(function (j) { jobName[j.id] = j.title; });
+    var h = '<h2>สรรหาพนักงาน</h2><div class="card"><b>ตำแหน่งงาน</b><table><tr><th>ตำแหน่ง</th><th>บริษัท</th><th>ฝ่าย</th><th class="n">อัตรา</th><th>สถานะ</th><th>เปิดเมื่อ</th><th>หมายเหตุ</th><th></th></tr>' +
+      r.jobs.map(function (j) {
+        return '<tr><td>' + esc(j.title) + '</td><td>' + esc(j.company_code) + '</td><td>' + esc(j.department) + '</td><td class="n">' + esc(j.openings) + '</td>' +
+          '<td><select onchange="call(\'apiSaveJob\',{id:\'' + j.id + '\',status:this.value}).then(PAGES.recruit)">' +
+          ['เปิดรับ', 'ปิดรับ'].map(function (x) { return '<option' + (x === j.status ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></td>' +
+          '<td>' + esc(j.opened_at) + '</td><td>' + esc(j.note) + '</td><td><button onclick="if(confirm(\'ลบตำแหน่งนี้?\'))call(\'apiDeleteRow\',\'Jobs\',' + j.id + ').then(PAGES.recruit)">ลบ</button></td></tr>';
+      }).join('') +
+      '<tr><td><input id="j_t" placeholder="ชื่อตำแหน่ง"></td><td><select id="j_c">' + companyOptions('') + '</select></td><td><input id="j_d" size="10"></td><td><input id="j_o" size="3" value="1"></td><td></td><td></td>' +
+      '<td><input id="j_n" size="16"></td><td><button onclick="addJob()">เพิ่ม</button></td></tr></table></div>';
+    h += '<div class="card"><b>ผู้สมัคร</b><table><tr><th>ชื่อ</th><th>ตำแหน่ง</th><th>โทร / อีเมล</th><th>ช่องทาง</th><th>สถานะ</th><th>นัดสัมภาษณ์</th><th class="n">คะแนน</th><th>หมายเหตุ</th><th></th></tr>' +
+      r.candidates.map(function (c) {
+        return '<tr><td>' + esc(c.name) + '</td><td>' + esc(jobName[c.job_id] || '') + '</td><td>' + esc(c.phone) + '<br>' + esc(c.email) + '</td><td>' + esc(c.source) + '</td>' +
+          '<td>' + (c.staff_id ? '<span class="ok">รับเข้าทำงานแล้ว</span>' : '<select onchange="call(\'apiSaveCandidate\',{id:\'' + c.id + '\',stage:this.value}).then(PAGES.recruit)">' +
+            r.stages.filter(function (x) { return x !== 'รับเข้าทำงาน'; }).map(function (x) { return '<option' + (x === c.stage ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select>') + '</td>' +
+          '<td><input type="datetime-local" value="' + esc(c.interview_at) + '" onchange="call(\'apiSaveCandidate\',{id:\'' + c.id + '\',interview_at:this.value})"></td>' +
+          '<td><input size="3" value="' + esc(c.score) + '" onchange="call(\'apiSaveCandidate\',{id:\'' + c.id + '\',score:this.value})"></td>' +
+          '<td><input size="16" value="' + esc(c.note) + '" onchange="call(\'apiSaveCandidate\',{id:\'' + c.id + '\',note:this.value})"></td>' +
+          '<td>' + (c.staff_id ? '' : 'เริ่มงาน <input type="date" id="hs' + c.id + '"> <button onclick="hire(' + c.id + ')">รับเข้าทำงาน</button> ') +
+          '<button onclick="if(confirm(\'ลบผู้สมัครนี้?\'))call(\'apiDeleteRow\',\'Candidates\',' + c.id + ').then(PAGES.recruit)">ลบ</button></td></tr>';
+      }).join('') +
+      '<tr><td><input id="c_n" placeholder="ชื่อ-สกุล"></td><td><select id="c_j"><option value="">-</option>' + r.jobs.filter(function (j) { return j.status === 'เปิดรับ'; }).map(function (j) { return '<option value="' + j.id + '">' + esc(j.title) + '</option>'; }).join('') + '</select></td>' +
+      '<td><input id="c_p" size="10" placeholder="โทร"><br><input id="c_e" size="16" placeholder="อีเมล"></td><td><input id="c_s" size="8" placeholder="เช่น JobThai"></td><td></td><td></td><td></td><td></td><td><button onclick="addCand()">เพิ่ม</button></td></tr></table>' +
+      '<p class="muted">ข้อมูลผู้สมัครเป็นข้อมูลส่วนบุคคล (PDPA) ลบเมื่อไม่ใช้แล้ว</p></div>';
+    $('main').innerHTML = h;
+  });
+};
+function addJob() { call('apiSaveJob', { title: $('j_t').value, company_code: $('j_c').value, department: $('j_d').value, openings: $('j_o').value, note: $('j_n').value }).then(PAGES.recruit); }
+function addCand() { call('apiSaveCandidate', { name: $('c_n').value, job_id: $('c_j').value, phone: $('c_p').value, email: $('c_e').value, source: $('c_s').value }).then(PAGES.recruit); }
+function hire(id) {
+  if (!confirm('รับผู้สมัครนี้เข้าเป็นพนักงาน?')) return;
+  call('apiHireCandidate', id, $('hs' + id).value, '').then(function () { msg('เพิ่มเป็นพนักงานแล้ว กรอกข้อมูลเงินเดือนที่หน้า พนักงาน'); reload().then(PAGES.recruit); });
+}
+
+/* ---------------------------------------------------------------- staff profile: onboarding, reviews, trainings */
+function staffDetail(id, name) {
+  call('apiStaffDetail', id).then(function (r) {
+    var h = '<div class="card" style="display:block"><h3>ประวัติ: ' + esc(name) + ' <button onclick="$(\'sdetail\').innerHTML=\'\'">ปิด</button></h3>';
+    h += '<b>เช็กลิสต์ปฐมนิเทศ</b> ' + (r.onboarding.length ? '' : '<button onclick="call(\'apiStartOnboarding\',\'' + id + '\').then(function(){staffDetail(\'' + id + '\',\'' + esc(name) + '\')})">เริ่มเช็กลิสต์</button>') +
+      '<ul>' + r.onboarding.map(function (o) {
+        return '<li><label><input type="checkbox"' + (o.done === '1' ? ' checked' : '') + ' onchange="call(\'apiToggleOnboarding\',' + o.id + ',this.checked)"> ' + esc(o.item) + '</label> <span class="muted">' + esc(o.done_at) + ' ' + esc(o.by) + '</span></li>';
+      }).join('') + '</ul>';
+    h += '<b>ผลประเมิน (KPI)</b><table><tr><th>รอบ</th><th>KPI</th><th class="n">คะแนน</th><th>เกรด</th><th>ผู้ประเมิน</th><th>ความเห็น</th><th></th></tr>' +
+      r.reviews.map(function (v) {
+        var k = JSON.parse(v.kpi_json || '[]');
+        return '<tr><td>' + esc(v.round) + '</td><td>' + k.map(function (x) { return esc(x.name) + ' (' + x.weight + '%: ' + x.score + ')'; }).join('<br>') + '</td><td class="n">' + esc(v.score) + '</td><td>' + esc(v.grade) + '</td>' +
+          '<td>' + esc(v.reviewer) + '</td><td>' + esc(v.comment) + '</td><td><button onclick="call(\'apiDeleteRow\',\'Reviews\',' + v.id + ').then(function(){staffDetail(\'' + id + '\',\'' + esc(name) + '\')})">ลบ</button></td></tr>';
+      }).join('') + '</table>' +
+      '<p>รอบ <input id="rv_r" size="8" placeholder="เช่น 2026-H2"> ความเห็น <input id="rv_c" size="30"></p><table id="rv_k"><tr><th>KPI</th><th>น้ำหนัก %</th><th>คะแนน 0-100</th></tr>' +
+      [0, 1, 2, 3, 4].map(function () { return '<tr><td><input size="30"></td><td><input size="4"></td><td><input size="4"></td></tr>'; }).join('') +
+      '</table><button onclick="saveReview(\'' + id + '\',\'' + esc(name) + '\')">บันทึกผลประเมิน</button><br><br>';
+    h += '<b>ประวัติอบรม</b><table><tr><th>หลักสูตร</th><th>วันที่</th><th class="n">ชม.</th><th class="n">ค่าใช้จ่าย</th><th>ผล</th><th>หมายเหตุ</th><th></th></tr>' +
+      r.trainings.map(function (t) {
+        return '<tr><td>' + esc(t.course) + '</td><td>' + dmy(t.date) + '</td><td class="n">' + esc(t.hours) + '</td><td class="n">' + baht(t.cost) + '</td><td>' + esc(t.result) + '</td><td>' + esc(t.note) + '</td>' +
+          '<td><button onclick="call(\'apiDeleteRow\',\'Trainings\',' + t.id + ').then(function(){staffDetail(\'' + id + '\',\'' + esc(name) + '\')})">ลบ</button></td></tr>';
+      }).join('') +
+      '<tr><td><input id="tr_c" size="24"></td><td><input id="tr_d" type="date"></td><td><input id="tr_h" size="3"></td><td><input id="tr_x" size="6"></td>' +
+      '<td><select id="tr_r"><option>ผ่าน</option><option>ไม่ผ่าน</option><option>อยู่ระหว่างอบรม</option></select></td><td><input id="tr_n" size="14"></td>' +
+      '<td><button onclick="saveTraining(\'' + id + '\',\'' + esc(name) + '\')">เพิ่ม</button></td></tr></table><br>';
+    h += '<b>คำขอล่าสุด</b><ul>' + r.requests.map(function (q) {
+      return '<li>' + esc(q.created_at.substr(0, 10)) + ' ' + (q.type === 'leave' ? esc(q.leave_name) + ' ' + dmy(q.date_from) : esc(q.welfare_name) + ' ' + baht(q.amount)) + ' — ' + esc(q.status) + '</li>';
+    }).join('') + '</ul></div>';
+    $('sdetail').innerHTML = h;
+    window.scrollTo(0, 0);
+  });
+}
+function saveReview(id, name) {
+  var kpis = [];
+  Array.prototype.forEach.call($('rv_k').querySelectorAll('tr'), function (tr, i) {
+    if (!i) return;
+    var v = tr.querySelectorAll('input');
+    if (v[0].value.trim()) kpis.push({ name: v[0].value.trim(), weight: +v[1].value || 0, score: +v[2].value || 0 });
+  });
+  call('apiSaveReview', { staff_id: id, round: $('rv_r').value, comment: $('rv_c').value, kpis: kpis }).then(function () { msg('บันทึกผลประเมินแล้ว'); staffDetail(id, name); });
+}
+function saveTraining(id, name) {
+  call('apiSaveTraining', { staff_id: id, course: $('tr_c').value, date: $('tr_d').value, hours: $('tr_h').value, cost: $('tr_x').value, result: $('tr_r').value, note: $('tr_n').value })
+    .then(function () { staffDetail(id, name); });
+}
+
+/* ---------------------------------------------------------------- shift roster */
+function mondayOf(iso) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return d.toISOString().substr(0, 10); }
+function addDays(iso, n) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().substr(0, 10); }
+var WD = ['จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส', 'อา'];
+var SCH = null, SCH_CHANGED = {};
+PAGES.roster = function () {
+  var R = S.roster = S.roster || { mode: 'week', start: mondayOf(new Date().toISOString().substr(0, 10)), company: '' };
+  var from = R.mode === 'week' ? R.start : null, to = R.mode === 'week' ? addDays(R.start, 6) : null;
+  if (R.mode === 'period') { var y = +S.period.substr(0, 4), m = +S.period.substr(5, 2); from = new Date(Date.UTC(y, m - 2, 26)).toISOString().substr(0, 10); to = new Date(Date.UTC(y, m - 1, 25)).toISOString().substr(0, 10); }
+  call('apiSchedule', from, to, R.company).then(function (r) {
+    SCH = r; SCH_CHANGED = {};
+    var opts = function (sel) {
+      return '<option value=""></option>' + r.shifts.map(function (x) { return '<option value="' + esc(x.code) + '"' + (x.code === sel ? ' selected' : '') + '>' + esc(x.code) + '</option>'; }).join('') +
+        '<option value="OFF"' + (sel === 'OFF' ? ' selected' : '') + '>หยุด</option>';
+    };
+    var h = '<h2>จัดกะการทำงาน</h2><p>' +
+      '<select onchange="S.roster.mode=this.value;PAGES.roster()"><option value="week"' + (R.mode === 'week' ? ' selected' : '') + '>รายสัปดาห์</option><option value="period"' + (R.mode === 'period' ? ' selected' : '') + '>ทั้งรอบเงินเดือน (' + esc(S.period) + ')</option></select> ' +
+      (R.mode === 'week' ? '<button onclick="S.roster.start=addDays(S.roster.start,-7);PAGES.roster()">&laquo;</button> สัปดาห์เริ่ม <input type="date" value="' + R.start + '" onchange="S.roster.start=mondayOf(this.value);PAGES.roster()"> <button onclick="S.roster.start=addDays(S.roster.start,7);PAGES.roster()">&raquo;</button> ' : '') +
+      ' บริษัท <select onchange="S.roster.company=this.value;PAGES.roster()">' + companyOptions(R.company).replace('- ยังไม่ระบุ -', 'ทุกบริษัท') + '</select> ' +
+      '<button onclick="saveRoster()">บันทึกการเปลี่ยนแปลง</button></p>' +
+      '<p class="muted">กะ: ' + r.shifts.map(function (x) { return '<b>' + esc(x.code) + '</b> ' + esc(x.name) + ' ' + esc(x.start) + '-' + esc(x.end); }).join(' | ') +
+      ' | หยุด = วันหยุด | ช่องว่าง = ใช้กะจากไฟล์สแกน (แสดงตัวเทาใต้ช่อง) แก้รายการกะที่หน้า ตั้งค่า</p>';
+    h += '<div style="overflow:auto"><table><tr><th><input type="checkbox" onclick="Array.prototype.forEach.call(document.querySelectorAll(\'.rs\'),function(c){c.checked=this.checked},this)"></th><th>พนักงาน</th>' +
+      r.dates.map(function (d) { var wd = (new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7; return '<th style="' + (wd >= 5 ? 'background:#eef0f3' : '') + '">' + WD[wd] + '<br>' + d.substr(8, 2) + '/' + d.substr(5, 2) + '</th>'; }).join('') + '</tr>';
+    r.staff.forEach(function (s) {
+      h += '<tr><td><input type="checkbox" class="rs" value="' + s.id + '"></td><td style="white-space:nowrap">' + esc(s.code) + ' ' + esc(s.name) + '</td>' + r.dates.map(function (d) {
+        if ((s.start && d < s.start) || (s.end && d > s.end)) return '<td class="muted">-</td>';
+        var c = r.cells[s.id + '|' + d] || {};
+        var hint = c.leave ? 'ลา' : (c.scanOff ? 'หยุด*' : (c.scanShift || ''));
+        return '<td style="' + (c.hasScan ? 'background:var(--good-soft)' : '') + '"><select data-k="' + s.id + '|' + d + '" onchange="SCH_CHANGED[this.getAttribute(\'data-k\')]=this.value;this.style.background=\'#fff3c4\'">' + opts(c.plan) + '</select>' +
+          (hint ? '<br><span class="muted" style="font-size:10px">' + esc(hint) + '</span>' : '') + '</td>';
+      }).join('') + '</tr>';
+    });
+    h += '</table></div><p class="muted">พื้นเขียว = มีเวลาสแกนแล้ว</p>';
+    h += '<div class="card"><b>ใส่แพทเทิร์นรายสัปดาห์ ให้พนักงานที่ติ๊กไว้ ตลอดช่วงที่แสดง</b><br>' +
+      WD.map(function (w, i) { return w + ' <select id="pt' + i + '"><option value="">(ไม่เปลี่ยน)</option>' + opts('').replace('<option value=""></option>', '') + '<option value="CLEAR">ล้างกะ</option></select>'; }).join(' ') +
+      ' <button onclick="applyPattern()">ใส่แพทเทิร์น</button></div>';
+    $('main').innerHTML = h;
+  });
+};
+function rosterRange() { return [SCH.dates[0], SCH.dates[SCH.dates.length - 1]]; }
+function saveRoster() {
+  var ch = Object.keys(SCH_CHANGED).map(function (k) { var p = k.split('|'); return { staff_id: p[0], date: p[1], code: SCH_CHANGED[k] }; });
+  if (!ch.length) { msg('ยังไม่มีการเปลี่ยนแปลง', 'err'); return; }
+  call('apiSaveSchedule', ch).then(function (n) { msg('บันทึกกะ ' + n + ' ช่อง'); PAGES.roster(); });
+}
+function applyPattern() {
+  var ids = Array.prototype.map.call(document.querySelectorAll('.rs:checked'), function (c) { return c.value; });
+  if (!ids.length) { msg('ติ๊กเลือกพนักงานก่อน', 'err'); return; }
+  var pat = WD.map(function (w, i) { return $('pt' + i).value; });
+  if (pat.every(function (p) { return !p; })) { msg('เลือกกะอย่างน้อย 1 วัน', 'err'); return; }
+  var r = rosterRange();
+  if (!confirm('ใส่แพทเทิร์นให้ ' + ids.length + ' คน ช่วง ' + dmy(r[0]) + ' - ' + dmy(r[1]) + ' ?')) return;
+  call('apiApplyPattern', ids, r[0], r[1], pat).then(function (n) { msg('ใส่กะ ' + n + ' ช่อง'); PAGES.roster(); });
+}
+
+/* ---------------------------------------------------------------- settings */
+PAGES.settings = function () {
+  call('apiSettings').then(function (r) {
+    var h = '<h2>ตั้งค่า</h2><div class="card"><h3>เกณฑ์คำนวณ / เงินเดือน / อีเมล</h3>' +
+      r.config.map(function (c) { return '<p><label class="f" style="width:420px">' + esc(c.label) + '</label><input class="cfg" data-k="' + esc(c.key) + '" size="30" value="' + esc(c.value) + '"></p>'; }).join('') +
+      '<button onclick="saveCfg()">บันทึก</button></div>';
+    h += grid('rules', 'เกณฑ์เข้างาน (นาทีต่างจากเวลาเข้ากะ, เรียงน้อยไปมาก)', r.rules, [['from_min', 'ตั้งแต่ (นาที)', 6], ['label', 'ป้าย', 20], ['group', 'กลุ่ม (ปกติ/สาย)', 6]]);
+    h += grid('levels', 'เลเวลเงินเดือน', r.levels, [['level', 'เลเวล', 10], ['base_salary', 'ฐานเงินเดือน (บาท)', 10]]);
+    h += grid('shifts', 'กะการทำงาน (ใช้ในหน้า จัดกะ)', r.shifts, [['code', 'รหัส', 5], ['name', 'ชื่อกะ', 14], ['start', 'เข้า (HH:MM)', 5], ['end', 'ออก (HH:MM)', 5]]);
+    h += grid('welfare', 'ประเภทสวัสดิการ', r.welfareKinds, [['name', 'ชื่อ', 24], ['limit_per_year', 'วงเงินต่อปี (บาท) ว่าง=ไม่กำหนด', 8], ['note', 'หมายเหตุ', 20]]);
+    h += grid('leave', 'ประเภทการลา (ชื่อต้องตรงกับที่เครื่องสแกนพิมพ์)', r.leaveKinds, [['name', 'ชื่อ', 28], ['paid', 'ไม่หักเงิน=1 / หักเงิน=0', 4], ['quota_days', 'สิทธิ์ (วัน/ปี) ว่าง=ไม่จำกัด', 5]]);
+    h += grid('companies', 'บริษัท (รหัส = เลขหลักที่ 6 ของรหัสพนักงาน)', r.companies, [['code', 'รหัส', 3], ['name', 'ชื่อบริษัท', 40], ['address', 'ที่อยู่ (แสดงในสลิป)', 40], ['tax_id', 'เลขผู้เสียภาษี', 14],
+      ['bank_code', 'ธนาคารที่จ่ายเงินเดือน (' + r.banks.map(function (b) { return b[0]; }).join('/') + ')', 8], ['bank_account', 'เลขบัญชีบริษัท', 14]]);
+    if (r.users) h += grid('users', 'ผู้ใช้ระบบ (ส่งลิงก์เว็บให้ แล้วเข้าระบบด้วยอีเมลนี้) สิทธิ์: admin = ผู้ดูแลระบบ, hr = ฝ่ายบุคคล, viewer = ดูอย่างเดียว | ใช้งาน 0 = ปิด', r.users,
+      [['email', 'อีเมล', 28], ['name', 'ชื่อ', 18], ['role', 'สิทธิ์ (admin/hr/viewer)', 8], ['active', 'ใช้งาน (1/0)', 4]]);
+    h += grid('holidays', 'วันหยุดนักขัตฤกษ์ (วันที่ วว/ดด/ปปปป ค.ศ. หรือ ปปปป-ดด-วว | รหัสบริษัท ว่าง = ทุกบริษัท)', r.holidays,
+      [['date', 'วันที่', 11], ['name', 'ชื่อวันหยุด', 30], ['company_code', 'รหัสบริษัท', 4]]);
+    $('main').innerHTML = h + '<p class="muted">ลบแถว = ล้างช่องแรกของแถวนั้นแล้วบันทึก</p>';
+  });
+};
+function grid(id, title, rows, cols) {
+  var all = rows.concat([{}]);
+  return '<div class="card"><h3>' + title + '</h3><table id="g_' + id + '"><tr>' + cols.map(function (c) { return '<th>' + c[1] + '</th>'; }).join('') + '</tr>' +
+    all.map(function (r) { return '<tr>' + cols.map(function (c) { return '<td><input data-k="' + c[0] + '" size="' + c[2] + '" value="' + esc(r[c[0]]) + '"></td>'; }).join('') + '</tr>'; }).join('') +
+    '</table><button onclick="saveGrid(\'' + id + '\')">บันทึก</button></div>';
+}
+function saveGrid(id) {
+  var rows = [];
+  Array.prototype.forEach.call($('g_' + id).querySelectorAll('tr'), function (tr, i) {
+    if (!i) return;
+    var o = {};
+    Array.prototype.forEach.call(tr.querySelectorAll('input'), function (el) { o[el.getAttribute('data-k')] = el.value.trim(); });
+    rows.push(o);
+  });
+  call('apiSaveSettings', id, rows).then(function () { msg('บันทึกแล้ว'); reload().then(PAGES.settings); });
+}
+function saveCfg() {
+  var o = {};
+  Array.prototype.forEach.call(document.querySelectorAll('.cfg'), function (el) { o[el.getAttribute('data-k')] = el.value.trim(); });
+  call('apiSaveSettings', 'config', o).then(function () { msg('บันทึกแล้ว'); });
+}
+
+/* ---------------------------------------------------------------- start */
+function reload() {
+  return call('apiInit').then(function (r) {
+    S.init = r;
+    if (!S.period) S.period = r.period;
+    $('pend').textContent = r.pendingRequests || '';
+    $('period').innerHTML = r.periods.concat(r.periods.indexOf(S.period) < 0 ? [S.period] : []).map(function (p) {
+      return '<option' + (p === S.period ? ' selected' : '') + '>' + p + '</option>';
+    }).join('');
+  });
+}
+$('period').onchange = function () { S.period = this.value; go(S.page); };
+Array.prototype.forEach.call(document.querySelectorAll('nav a'), function (a) { a.onclick = function () { go(a.getAttribute('data-p')); }; });
+function start() {
+  document.body.className = '';
+  reload().then(function () {
+    var me = S.init.me || {};
+    document.body.className = me.role === 'viewer' ? 'viewer' : '';
+    $('who').innerHTML = '<b>' + esc(me.name || me.email || '') + '</b><span>' + esc((S.init.roles || {})[me.role] || '') + '</span>' +
+      (TOKEN ? '<a class="l" onclick="logout()">ออกจากระบบ</a>' : '');
+    go(typeof START !== 'undefined' ? START : 'dash');
+  }).catch(function (e) {
+    // First load failed without a login (e.g. the link was opened by someone who is not the owner): show the login form.
+    if (document.body.className !== 'login') { loginPage(); $('lg_m').textContent = String(e.message || e).replace(/^LOGIN: ?/, ''); }
+  });
+}
+handoff().then(start);
+</script>
+</body>
+</html>

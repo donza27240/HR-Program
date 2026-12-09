@@ -1,0 +1,327 @@
+/**
+ * Hr.gs — HR modules beyond time and payroll:
+ *   requests (leave / welfare) with approval, recruitment, onboarding checklist,
+ *   performance reviews (KPI), training records, and the management dashboard.
+ */
+
+/* ------------------------------------------------------------------ requests */
+
+/** Shared by the back office and the ESS portal. Returns the new request id. */
+function createRequest_(req, by) {
+  if (['leave', 'welfare'].indexOf(req.type) < 0) throw new Error('ประเภทคำขอไม่ถูกต้อง');
+  if (!req.staff_id) throw new Error('ไม่ระบุพนักงาน');
+  if (req.type === 'leave') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(req.date_from || '')) throw new Error('วันที่เริ่มลาไม่ถูกต้อง');
+    req.date_to = req.date_to || req.date_from;
+    if (req.date_to < req.date_from) throw new Error('วันที่สิ้นสุดต้องไม่ก่อนวันที่เริ่ม');
+    if (isoDiff_(req.date_from, req.date_to) > 60) throw new Error('ลาได้ครั้งละไม่เกิน 60 วัน');
+    if (!readTable_('LeaveKinds').some(function (k) { return k.name === req.leave_name; })) throw new Error('ไม่พบประเภทการลา');
+  } else {
+    var amt = parseFloat(String(req.amount).replace(/,/g, ''));
+    if (isNaN(amt) || amt <= 0) throw new Error('จำนวนเงินไม่ถูกต้อง');
+    req.amount = amt;
+    if (!readTable_('WelfareKinds').some(function (k) { return k.name === req.welfare_name; })) throw new Error('ไม่พบประเภทสวัสดิการ');
+  }
+  var rows = readTable_('Requests');
+  var row = {
+    id: nextId_(rows), type: req.type, staff_id: String(req.staff_id), date_from: req.date_from || '', date_to: req.date_to || '',
+    leave_name: req.leave_name || '', welfare_name: req.welfare_name || '', amount: req.amount || '',
+    detail: String(req.detail || '').substr(0, 500), status: 'รออนุมัติ', created_at: nowText_(), created_by: by,
+    decided_by: '', decided_at: '', decision_note: '', period: ''
+  };
+  appendObjects_('Requests', [row]);
+  audit_('ยื่นคำขอ', row.type + ' #' + row.id + ' staff ' + row.staff_id + ' โดย ' + by);
+  return row.id;
+}
+
+function isoDiff_(a, b) { return Math.round((Date.parse(b) - Date.parse(a)) / 86400000); }
+
+function isoRange_(a, b) {
+  var out = [], d = a;
+  while (d <= b) { out.push(d); d = isoAddDays(d, 1); }
+  return out;
+}
+
+/** Welfare used this year per staff and kind (approved requests only). */
+function welfareUsed_(requests, staffId, year) {
+  var used = {};
+  requests.forEach(function (r) {
+    if (r.type === 'welfare' && r.status === 'อนุมัติ' && r.staff_id === String(staffId) && String(r.created_at).substr(0, 4) === String(year)) {
+      used[r.welfare_name] = (used[r.welfare_name] || 0) + (+r.amount || 0);
+    }
+  });
+  return used;
+}
+
+function apiRequests(status) {
+  requireUser_();
+  var staff = {};
+  readTable_('Staff').forEach(function (s) { staff[s.id] = s; });
+  var all = readTable_('Requests');
+  var year = todayIso_().substr(0, 4);
+  return {
+    rows: all.filter(function (r) { return !status || r.status === status; }).reverse().slice(0, 300).map(function (r) {
+      r.staff_name = (staff[r.staff_id] || {}).name || r.staff_id;
+      if (r.type === 'welfare') r.used_this_year = welfareUsed_(all, r.staff_id, year)[r.welfare_name] || 0;
+      return r;
+    }),
+    welfareKinds: readTable_('WelfareKinds'),
+    pending: all.filter(function (r) { return r.status === 'รออนุมัติ'; }).length
+  };
+}
+
+function apiCreateRequest(req) {
+  var me = requireUser_();
+  return createRequest_(req, me);
+}
+
+/**
+ * Approve or reject. Approved leave writes fix_leave on each day (creates the day if missing).
+ * Approved welfare becomes a PayItems income in the given pay period.
+ */
+function apiDecideRequest(id, approve, note, period) {
+  var me = requireUser_();
+  var req = readTable_('Requests').filter(function (r) { return r.id === String(id); })[0];
+  if (!req) throw new Error('ไม่พบคำขอ');
+  if (req.status !== 'รออนุมัติ') throw new Error('คำขอนี้ ' + req.status + ' แล้ว');
+  if (approve) {
+    if (req.type === 'leave') {
+      var days = readTable_('Days');
+      var byKey = {};
+      days.forEach(function (d) { byKey[d.key] = d; });
+      var add = [];
+      isoRange_(req.date_from, req.date_to).forEach(function (iso) { assertOpenDate_(iso); });
+      isoRange_(req.date_from, req.date_to).forEach(function (iso) {
+        var key = req.staff_id + '|' + iso;
+        var d = byKey[key];
+        if (d) {
+          if (effectiveDay(d).isOff) return; // no leave on a day off
+          d.fix_leave = req.leave_name;
+          d.note = (d.note ? d.note + ' ' : '') + 'คำขอ #' + req.id;
+          updateObject_('Days', d);
+        } else {
+          add.push({ key: key, staff_id: req.staff_id, date: iso, day_off: '0', fix_leave: req.leave_name, note: 'คำขอ #' + req.id });
+        }
+      });
+      if (add.length) appendObjects_('Days', add);
+    } else {
+      var c = config_();
+      req.period = period || periodOf(todayIso_(), num_(c, 'cycle_start_day', 26));
+      assertOpenPeriod_(req.period);
+      var items = readTable_('PayItems');
+      appendObjects_('PayItems', [{ id: nextId_(items), period: req.period, staff_id: req.staff_id, kind: 'income',
+        label: 'สวัสดิการ: ' + req.welfare_name + (req.detail ? ' (' + req.detail.substr(0, 40) + ')' : ''), amount: req.amount }]);
+    }
+  }
+  req.status = approve ? 'อนุมัติ' : 'ไม่อนุมัติ';
+  req.decided_by = me;
+  req.decided_at = nowText_();
+  req.decision_note = note || '';
+  updateObject_('Requests', req);
+  audit_(approve ? 'อนุมัติคำขอ' : 'ไม่อนุมัติคำขอ', req.type + ' #' + req.id + ' ' + (note || ''));
+  return true;
+}
+
+/* ------------------------------------------------------------------ recruitment + onboarding */
+
+var STAGES = ['สมัครใหม่', 'คัดกรอง', 'นัดสัมภาษณ์', 'สัมภาษณ์แล้ว', 'เสนองาน', 'รับเข้าทำงาน', 'ไม่ผ่าน', 'ถอนตัว'];
+
+function apiRecruit() {
+  requireUser_();
+  return { jobs: readTable_('Jobs').reverse(), candidates: readTable_('Candidates').reverse(), stages: STAGES, companies: readTable_('Companies') };
+}
+
+function apiSaveJob(job) {
+  requireUser_();
+  if (!job.id && !job.title) throw new Error('ต้องมีชื่อตำแหน่ง');
+  return saveRow_('Jobs', job, { status: 'เปิดรับ', opened_at: todayIso_() });
+}
+
+function apiSaveCandidate(cand) {
+  requireUser_();
+  if (!cand.id && !cand.name) throw new Error('ต้องมีชื่อผู้สมัคร');
+  return saveRow_('Candidates', cand, { stage: 'สมัครใหม่', created_at: nowText_() });
+}
+
+/** Insert (no id) or update (id) a row. `defaults` fill empty fields on insert. */
+function saveRow_(table, obj, defaults) {
+  var rows = readTable_(table);
+  if (obj.id) {
+    var row = rows.filter(function (r) { return r.id === String(obj.id); })[0];
+    if (!row) throw new Error('ไม่พบรายการ');
+    TABLES[table].forEach(function (k) { if (k !== 'id' && k in obj) row[k] = obj[k]; });
+    updateObject_(table, row);
+    return row.id;
+  }
+  var o = {};
+  TABLES[table].forEach(function (k) { o[k] = obj[k] != null && obj[k] !== '' ? obj[k] : ((defaults || {})[k] || ''); });
+  o.id = String(nextId_(rows));
+  appendObjects_(table, [o]);
+  return o.id;
+}
+
+/** Hire: create a Staff row from the candidate and start the onboarding checklist. */
+function apiHireCandidate(candId, startDate, companyCode) {
+  requireUser_();
+  var cand = readTable_('Candidates').filter(function (r) { return r.id === String(candId); })[0];
+  if (!cand) throw new Error('ไม่พบผู้สมัคร');
+  if (cand.staff_id) throw new Error('ผู้สมัครคนนี้รับเข้าแล้ว');
+  var job = readTable_('Jobs').filter(function (j) { return j.id === cand.job_id; })[0] || {};
+  var staffId = apiSaveStaff({
+    name: cand.name, phone: cand.phone, email: cand.email, position: job.title || '', department: job.department || '',
+    company_code: companyCode || job.company_code || '', pay_type: 'รายเดือน', sso: '1', active: '1',
+    start_date: startDate || '', probation_end: startDate ? isoAddDays(startDate, 119) : ''
+  });
+  cand.staff_id = staffId;
+  cand.stage = 'รับเข้าทำงาน';
+  updateObject_('Candidates', cand);
+  startOnboarding_(staffId);
+  audit_('รับผู้สมัครเข้าทำงาน', cand.name + ' staff ' + staffId);
+  return staffId;
+}
+
+function startOnboarding_(staffId) {
+  var rows = readTable_('Onboarding');
+  if (rows.some(function (r) { return r.staff_id === String(staffId); })) return;
+  var items = String(config_().onboarding_items || '').split(',').map(function (s) { return s.trim(); }).filter(String);
+  var id = nextId_(rows);
+  appendObjects_('Onboarding', items.map(function (it) { return { id: id++, staff_id: staffId, item: it, done: '0' }; }));
+}
+
+/* ------------------------------------------------------------------ staff profile page */
+
+function apiStaffDetail(staffId) {
+  requireUser_();
+  function mine(t) { return readTable_(t).filter(function (r) { return r.staff_id === String(staffId); }); }
+  var year = todayIso_().substr(0, 4);
+  return {
+    onboarding: mine('Onboarding'), reviews: mine('Reviews').reverse(), trainings: mine('Trainings').reverse(),
+    requests: mine('Requests').reverse().slice(0, 20),
+    welfareUsed: welfareUsed_(readTable_('Requests'), staffId, year)
+  };
+}
+
+function apiStartOnboarding(staffId) { requireUser_(); startOnboarding_(staffId); return true; }
+
+function apiToggleOnboarding(id, done) {
+  var me = requireUser_();
+  var row = readTable_('Onboarding').filter(function (r) { return r.id === String(id); })[0];
+  if (!row) throw new Error('ไม่พบรายการ');
+  row.done = done ? '1' : '0';
+  row.done_at = done ? nowText_() : '';
+  row.by = done ? me : '';
+  updateObject_('Onboarding', row);
+  return true;
+}
+
+/* ------------------------------------------------------------------ performance + training */
+
+/** kpis: [{name, weight, score}] score 0-100. Total = weighted average. */
+function scoreReview(kpis, gradeScale) {
+  var w = 0, sum = 0;
+  kpis.forEach(function (k) { var wt = +k.weight || 0; w += wt; sum += wt * (+k.score || 0); });
+  var score = w ? Math.round(sum / w * 100) / 100 : 0;
+  var grade = '';
+  String(gradeScale || '').split(',').map(function (p) { var a = p.split(':'); return { min: +a[0], g: (a[1] || '').trim() }; })
+    .sort(function (a, b) { return b.min - a.min; })
+    .some(function (x) { if (score >= x.min) { grade = x.g; return true; } return false; });
+  return { score: score, grade: grade };
+}
+
+function apiSaveReview(review) {
+  var me = requireUser_();
+  if (!review.staff_id || !review.round) throw new Error('ระบุพนักงานและรอบประเมิน');
+  var kpis = (review.kpis || []).filter(function (k) { return k.name; });
+  if (!kpis.length) throw new Error('ใส่ KPI อย่างน้อย 1 ข้อ');
+  var r = scoreReview(kpis, config_().grade_scale);
+  return saveRow_('Reviews', {
+    id: review.id || '', staff_id: review.staff_id, round: review.round, kpi_json: JSON.stringify(kpis), score: r.score,
+    grade: r.grade, reviewer: review.reviewer || me, comment: review.comment || '', created_at: nowText_()
+  });
+}
+
+function apiSaveTraining(t) {
+  requireUser_();
+  if (!t.staff_id || !t.course) throw new Error('ระบุพนักงานและหลักสูตร');
+  return saveRow_('Trainings', t);
+}
+
+function apiDeleteRow(table, id) {
+  requireUser_();
+  if (['Reviews', 'Trainings', 'Jobs', 'Candidates'].indexOf(table) < 0) throw new Error('ลบตารางนี้ไม่ได้');
+  var row = readTable_(table).filter(function (r) { return r.id === String(id); })[0];
+  if (row) { deleteRow_(table, row._row); audit_('ลบ ' + table, id); }
+  return true;
+}
+
+/* ------------------------------------------------------------------ dashboard */
+
+function roundCosts_(costs) {
+  Object.keys(costs).forEach(function (k) {
+    var o = costs[k];
+    Object.keys(o).forEach(function (f) { if (typeof o[f] === 'number') o[f] = money(o[f]); });
+  });
+  return costs;
+}
+
+function apiDashboard(period) {
+  requireUser_();
+  var ctx = loadContext_();
+  var year = period.substr(0, 4);
+  var active = ctx.staff.filter(function (s) { return s.active !== '0'; });
+  var byCompany = {}, totals = { gross: 0, net: 0, sso: 0, otMin: 0, lateCount: 0, leaveDays: 0, noData: 0, ready: 0 };
+  // Company cost of the period. 'ALL' = every company; other keys = company code ('' = no company).
+  var COST_KEYS = ['headcount', 'salaryPay', 'otPay', 'otherPay', 'wages', 'sso', 'ssoEmployer', 'ewf', 'ewfEmployer', 'pvd', 'pvdEmployer',
+    'tax', 'net', 'employerCost', 'ewfStaff', 'pvdStaff'];
+  var costs = {};
+  function costOf(key, name) {
+    if (!costs[key]) {
+      costs[key] = { name: name };
+      COST_KEYS.forEach(function (k) { costs[key][k] = 0; });
+    }
+    return costs[key];
+  }
+  costOf('ALL', 'ทุกบริษัท');
+  ctx.companies.forEach(function (c) {
+    var o = costOf(c.code, c.name);
+    o.ewfApplies = ewfApplies_(c.code, period, ctx);
+    o.staffInPeriod = companyHeadcount_(c.code, period, ctx);
+  });
+  costs.ALL.ewfApplies = ctx.companies.some(function (c) { return costs[c.code].ewfApplies; });
+  active.forEach(function (s) {
+    var comp = (ctx.companies.filter(function (c) { return c.code === s.company_code; })[0] || {}).name || 'ยังไม่ระบุบริษัท';
+    var sm = summaryFor_(s, period, ctx);
+    [costs.ALL, costOf(s.company_code || '', comp)].forEach(function (o) {
+      o.headcount++;
+      o.salaryPay += sm.salaryPay; o.otPay += sm.otPay; o.otherPay += sm.wages - sm.salaryPay - sm.otPay; o.wages += sm.wages;
+      o.sso += sm.sso; o.ssoEmployer += sm.ssoEmployer; o.ewf += sm.ewf; o.ewfEmployer += sm.ewfEmployer;
+      o.pvd += sm.pvd; o.pvdEmployer += sm.pvdEmployer; o.tax += sm.tax; o.net += sm.net; o.employerCost += sm.employerCost;
+      if (sm.ewf) o.ewfStaff++;
+      if (sm.pvd) o.pvdStaff++;
+    });
+    var b = byCompany[comp] = byCompany[comp] || { headcount: 0, gross: 0, net: 0, otMin: 0 };
+    b.headcount++; b.gross += sm.gross; b.net += sm.net; b.otMin += sm.otMin + sm.manualOtMin + sm.holidayOtMin;
+    totals.gross += sm.gross; totals.net += sm.net; totals.sso += sm.sso; totals.otMin += sm.otMin + sm.manualOtMin + sm.holidayOtMin;
+    totals.lateCount += sm.lateCount; totals.leaveDays += sm.leavePaid + sm.leaveUnpaid; totals.noData += sm.noData;
+    if (sm.status === 'พร้อม') totals.ready++;
+  });
+  var hires = ctx.staff.filter(function (s) { return s.start_date && s.start_date.substr(0, 4) === year; }).length;
+  var leavers = ctx.staff.filter(function (s) { return s.end_date && s.end_date.substr(0, 4) === year; }).length;
+  var today = ctx.today, soon = isoAddDays(today, 30);
+  var probation = active.filter(function (s) { return s.probation_end && s.probation_end >= today && s.probation_end <= soon; })
+    .map(function (s) { return { name: s.name, date: s.probation_end }; });
+  var contracts = active.filter(function (s) { return s.end_date && s.end_date >= today && s.end_date <= soon; })
+    .map(function (s) { return { name: s.name, date: s.end_date }; });
+  var birthdays = active.filter(function (s) { return s.birth_date && s.birth_date.substr(5, 2) === today.substr(5, 2); })
+    .map(function (s) { return { name: s.name, date: s.birth_date.substr(5) }; });
+  var stages = {};
+  readTable_('Candidates').forEach(function (c) { stages[c.stage] = (stages[c.stage] || 0) + 1; });
+  return {
+    period: period, headcount: active.length, byCompany: byCompany, totals: totals, costs: roundCosts_(costs),
+    ewf: { start: ctx.c.ewf_start_period, min: num_(ctx.c, 'ewf_min_staff', 10), rate: ctx.c.ewf_rate, employerRate: ctx.c.ewf_employer_rate },
+    hires: hires, leavers: leavers, turnoverPct: active.length ? Math.round(leavers / active.length * 1000) / 10 : 0,
+    pendingRequests: readTable_('Requests').filter(function (r) { return r.status === 'รออนุมัติ'; }).length,
+    probation: probation, contracts: contracts, birthdays: birthdays, candidateStages: stages,
+    openJobs: readTable_('Jobs').filter(function (j) { return j.status === 'เปิดรับ'; }).length
+  };
+}
