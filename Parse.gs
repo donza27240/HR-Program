@@ -197,3 +197,89 @@ function pad2_(n) { return (n < 10 ? '0' : '') + n; }
 function firstNonNull_(a) { for (var i = 0; i < a.length; i++) if (a[i] != null) return a[i]; return null; }
 function lastNonNull_(a) { for (var i = a.length - 1; i >= 0; i--) if (a[i] != null) return a[i]; return null; }
 
+
+/* ------------------------------------------------------------------ time format file (Input_time_Cal_Format) */
+
+/**
+ * Columns of the time format file. The first row whose cells contain "วันที่", "IN" and "OUT" is the header.
+ * Required: วันที่, IN, OUT, and รหัสพนักงาน or รหัสเครื่องสแกนของพนักงาน. Other columns are optional.
+ */
+var FORMAT_COLS = [
+  ['empCode', 'รหัสพนักงาน'], ['scanId', 'รหัสเครื่องสแกนของพนักงาน'], ['name', 'ชื่อ-นามสกุล'], ['date', 'วันที่'],
+  ['in', 'IN'], ['out', 'OUT'], ['shift', 'กะ'], ['leave', 'ลา'], ['note', 'หมายเหตุ']
+];
+
+function formatColOf_(text) {
+  var t = String(text == null ? '' : text).replace(/\s+/g, '').toUpperCase();
+  if (!t) return '';
+  if (t === 'IN' || t === 'เข้า' || t === 'เวลาเข้า') return 'in';
+  if (t === 'OUT' || t === 'ออก' || t === 'เวลาออก') return 'out';
+  if (t.indexOf('รหัสเครื่องสแกน') === 0 || t.indexOf('รหัสสแกน') === 0) return 'scanId';
+  if (t.indexOf('รหัสพนักงาน') === 0) return 'empCode';
+  if (t.indexOf('ชื่อ') === 0) return 'name';
+  if (t.indexOf('วันที่') === 0) return 'date';
+  if (t.indexOf('กะ') === 0) return 'shift';
+  if (t.indexOf('ประเภทลา') === 0 || t === 'ลา') return 'leave';
+  if (t.indexOf('หมายเหตุ') === 0) return 'note';
+  return '';
+}
+
+/** True when the rows look like the time format file (and not the scanner report). */
+function isFormatRows(rows) {
+  for (var r = 0; r < Math.min(rows.length, 10); r++) {
+    var seen = {};
+    (rows[r] || []).forEach(function (v) { seen[formatColOf_(v)] = true; });
+    if (seen.date && seen['in'] && seen.out && (seen.empCode || seen.scanId)) return true;
+  }
+  return false;
+}
+
+/** Date in the format file. Text dates are read as day/month/year (Thai), also with a 2-digit or Buddhist year. */
+function parseFormatDate_(v) {
+  if (typeof v === 'string') {
+    var m = v.trim().match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2})$/);
+    if (m) v = m[1] + '/' + m[2] + '/' + (+m[3] > 60 ? 2500 + +m[3] : 2000 + +m[3]);
+    var iso = String(v).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (iso) v = iso[3] + '/' + iso[2] + '/' + iso[1];
+  }
+  return parseDateCell(v);
+}
+
+/**
+ * Parse the time format file: one row per person per day.
+ * @return {{rows: Object[], issues: string[], hasShift: boolean}}
+ *   row: {line, empCode, scanId, name, dateIso, inMin, outMin, shift, leave, note}
+ */
+function parseFormatRows(rows) {
+  var head = -1, col = {};
+  for (var r = 0; r < Math.min(rows.length, 10) && head < 0; r++) {
+    var c = {};
+    (rows[r] || []).forEach(function (v, i) { var k = formatColOf_(v); if (k && !(k in c)) c[k] = i; });
+    if ('date' in c && 'in' in c && 'out' in c && ('empCode' in c || 'scanId' in c)) { head = r; col = c; }
+  }
+  if (head < 0) throw new Error('ไม่พบหัวตาราง ต้องมีคอลัมน์ รหัสพนักงาน หรือ รหัสเครื่องสแกนของพนักงาน, วันที่, IN, OUT (ดาวน์โหลดไฟล์ Format จากหน้านี้)');
+  function cell(row, k) {
+    if (!(k in col)) return '';
+    var v = row[col[k]];
+    return v == null ? '' : v;
+  }
+  function text(row, k) { return String(cell(row, k)).trim(); }
+  var out = [], issues = [];
+  for (var i = head + 1; i < rows.length; i++) {
+    var row = rows[i] || [];
+    var empCode = text(row, 'empCode'), scanId = text(row, 'scanId'), dateV = cell(row, 'date');
+    if (!empCode && !scanId && (dateV === '' || dateV == null)) continue; // empty line
+    var line = 'แถว ' + (i + 1);
+    var d = parseFormatDate_(dateV);
+    if (!d) { issues.push(line + ': วันที่ "' + dateV + '" อ่านไม่ได้ (ใช้ วัน/เดือน/ปี)'); continue; }
+    var inV = cell(row, 'in'), outV = cell(row, 'out');
+    var inMin = parseTimeToMin(inV), outMin = parseTimeToMin(outV);
+    if (inV !== '' && inMin == null) issues.push(line + ': เวลาเข้า "' + inV + '" อ่านไม่ได้ (ใช้ HH:MM)');
+    if (outV !== '' && outMin == null) issues.push(line + ': เวลาออก "' + outV + '" อ่านไม่ได้ (ใช้ HH:MM)');
+    out.push({
+      line: line, empCode: empCode, scanId: scanId, name: text(row, 'name'), dateIso: d.iso,
+      inMin: inMin, outMin: outMin, shift: text(row, 'shift'), leave: text(row, 'leave'), note: text(row, 'note')
+    });
+  }
+  return { rows: out, issues: issues, hasShift: 'shift' in col };
+}

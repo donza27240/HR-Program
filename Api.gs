@@ -193,12 +193,44 @@ function apiDays(staffId, period) {
  */
 function apiSaveDay(key, form) {
   requireUser_();
+  var day = readTable_('Days').filter(function (d) { return d.key === key; })[0];
+  var isNew = !day;
+  day = applyDayForm_(day, key, form, readTable_('Shifts'));
+  if (isNew) appendObjects_('Days', [day]); else updateObject_('Days', day);
+  audit_('แก้เวลา', key + ' เข้า ' + (day.fix_in || '-') + ' ออก ' + (day.fix_out || '-'));
+  return true;
+}
+
+/** Save many days at once (button "บันทึกทั้งหมด"). list: [{key, form}]. Checks every row before writing any. */
+function apiSaveDays(list) {
+  requireUser_();
+  list = list || [];
+  if (!list.length) return 0;
+  var days = readTable_('Days'), shifts = readTable_('Shifts');
+  var byKey = {};
+  days.forEach(function (d) { byKey[d.key] = d; });
+  var updates = [], adds = [];
+  list.forEach(function (x) {
+    var old = byKey[x.key];
+    try {
+      var day = applyDayForm_(old, x.key, x.form || {}, shifts);
+    } catch (e) {
+      throw new Error((String(x.key).split('|')[1] || x.key) + ': ' + e.message);
+    }
+    (old ? updates : adds).push(day);
+  });
+  updates.forEach(function (d) { updateObject_('Days', d); });
+  if (adds.length) appendObjects_('Days', adds);
+  audit_('แก้เวลา (บันทึกทั้งหมด)', list.length + ' วัน: ' + list.map(function (x) { return x.key; }).join(', '));
+  return list.length;
+}
+
+/** Apply the daily-page form to one Days row (new row when day is null). Throws on a bad time or a closed period. */
+function applyDayForm_(day, key, form, shiftRows) {
   var parts = String(key).split('|');
   if (parts.length !== 2 || !/^\d{4}-\d{2}-\d{2}$/.test(parts[1])) throw new Error('วันที่ไม่ถูกต้อง');
   assertOpenDate_(parts[1]);
-  var day = readTable_('Days').filter(function (d) { return d.key === key; })[0];
-  var isNew = !day;
-  if (isNew) day = { key: key, staff_id: parts[0], date: parts[1], day_off: '0' };
+  if (!day) day = { key: key, staff_id: parts[0], date: parts[1], day_off: '0' };
   function t(v) {
     v = String(v || '').trim();
     if (!v) return '';
@@ -216,7 +248,7 @@ function apiSaveDay(key, form) {
     var code = String(form.shift || '');
     if (code === 'OFF') code = '';
     if (code) {
-      var sh = readTable_('Shifts').filter(function (x) { return x.code === code; })[0];
+      var sh = shiftRows.filter(function (x) { return x.code === code; })[0];
       if (!sh) throw new Error('ไม่พบกะ ' + code);
       day.plan_shift = code; day.plan_in = sh.start; day.plan_out = sh.end;
     } else if (day.plan_shift !== 'OFF') {
@@ -232,9 +264,7 @@ function apiSaveDay(key, form) {
   day.fix_day_off = off === planned ? '' : off;
   day.manual_ot_min = form.manual_ot ? String(parseInt(form.manual_ot, 10) || 0) : '';
   day.note = form.note || '';
-  if (isNew) appendObjects_('Days', [day]); else updateObject_('Days', day);
-  audit_('แก้เวลา', key + ' เข้า ' + (day.fix_in || '-') + ' ออก ' + (day.fix_out || '-'));
-  return true;
+  return day;
 }
 
 /** Undo HR changes of one day: back to the scanner values. A row with nothing left is removed. */

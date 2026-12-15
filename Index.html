@@ -63,6 +63,16 @@
   tr:hover td { background: #fafbfc; }
   tr.flag td { background: var(--warn-soft); } tr.flag td:first-child { box-shadow: inset 3px 0 0 #d9a63a; }
   tr.off td { background: var(--sunk); color: var(--muted); }
+  /* daily times: taller scroll area, compact rows, unsaved rows marked */
+  main table.days { max-height: calc(100vh - 220px); min-height: 420px; }
+  table.days th, table.days td { padding: 4px 8px; }
+  table.days input:not([type=checkbox]), table.days select, table.days button { padding: 2px 6px; min-height: 0; height: 26px; line-height: 20px; font-size: 13px; }
+  table.days td { vertical-align: middle; }
+  table.days td:first-child, table.days th:first-child { position: sticky; left: 0; z-index: 2; background: inherit; }
+  table.days th:first-child { z-index: 3; background: var(--sunk); }
+  table.days tr td:first-child { background: var(--surface); }
+  table.days tr.dirty td { background: #eaf2fb; } table.days tr.dirty td:first-child { box-shadow: inset 3px 0 0 #1f3a5f; }
+  .savebar { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; padding: 8px 0; background: var(--bg); }
   td.warn { font-size: 13px; }
   .card table { border: none; border-radius: 0; margin: 0; }
   .card th { background: none; border-bottom: 1px solid var(--line2); position: static; }
@@ -241,6 +251,7 @@ function logout() {
 }
 
 function go(page, staffId) {
+  if (document.querySelector('table.days tr.dirty') && !confirm('มีเวลาที่แก้แล้วยังไม่บันทึก ออกจากหน้านี้เลยไหม?')) return;
   S.page = page;
   if (staffId) S.staffId = String(staffId);
   Array.prototype.forEach.call(document.querySelectorAll('nav a'), function (a) { a.className = a.getAttribute('data-p') === page ? 'on' : ''; });
@@ -302,11 +313,13 @@ PAGES.days = function () {
   if (!S.staffId) { $('main').innerHTML = 'ยังไม่มีพนักงาน นำเข้าไฟล์สแกนก่อน'; return; }
   call('apiDays', S.staffId, S.period).then(function (r) {
     var s = r.sm, kinds = S.init.leaveKinds.map(function (k) { return k.name; });
-    var h = '<h2>เวลาทำงานรายวัน ' + staffSelect() + ' <a class="l" onclick="go(\'pay\')">เงินเดือน &raquo;</a></h2>' +
+    var h = '<h2>เวลาทำงานรายวัน ' + staffSelect() + ' <a class="l" onclick="go(\'pay\')">เงินเดือน &raquo;</a>' +
+      ' <a class="l" onclick="attendanceSheet(S.staffId)">แบบรับรองเวลา (PDF)</a></h2>' +
       '<p>ช่วง ' + dmy(s.start) + ' - ' + dmy(s.end) + ' | มีสแกน ' + s.scanned + ' วัน | ทำงานวันหยุด ' + s.holidayWork +
       ' | สาย ' + s.lateCount + ' ครั้ง | โอที ' + hm(s.otMin + s.manualOtMin) + ' | <span class="' + (s.status === 'พร้อม' ? 'ok' : 'warn') + '">' + esc(s.status) + '</span></p>' +
-      '<p class="muted">ใส่หรือแก้เวลาเข้า/ออกได้ทุกวันโดยไม่ต้องรอไฟล์สแกน แล้วกด บันทึก | ลบเวลา = ล้างช่องเวลาแล้วบันทึก | เลือกกะได้ในช่อง กะ | ค่าที่แก้เองแสดงตัวหนา ไม่ถูกทับเมื่อนำเข้าไฟล์ซ้ำ | คืนค่า = กลับไปใช้ค่าจากเครื่องสแกน</p>' +
-      '<table><tr><th>วันที่</th><th>หยุด</th><th>กะ</th><th>เข้า</th><th>ออก</th><th class="n">สุทธิ</th><th>สถานะชม.</th><th>เข้างาน</th>' +
+      '<p class="muted">ใส่หรือแก้เวลาเข้า/ออกได้ทุกวันโดยไม่ต้องรอไฟล์สแกน แล้วกด บันทึก | ลบเวลา = ล้างช่องเวลาแล้วบันทึก | เลือกกะได้ในช่อง กะ | ค่าที่แก้เองแสดงตัวหนา ไม่ถูกทับเมื่อนำเข้าไฟล์ซ้ำ | คืนค่า = กลับไปใช้ค่าจากเครื่องสแกน | แถวที่แก้แล้วยังไม่บันทึกมีแถบสีฟ้า</p>' +
+      '<div class="savebar"><button class="p" id="saveAll" onclick="saveAllDays()" disabled>บันทึกทั้งหมด</button> <span id="dirtyN" class="muted">ยังไม่มีการแก้ไข</span></div>' +
+      '<table class="days" oninput="markDirty(event)" onchange="markDirty(event)"><tr><th>วันที่</th><th>หยุด</th><th>กะ</th><th>เข้า</th><th>ออก</th><th class="n">สุทธิ</th><th>สถานะชม.</th><th>เข้างาน</th>' +
       '<th class="n">สาย</th><th class="n">มาก่อน</th><th class="n">เลยเลิกกะ</th><th class="n">หลังหักสาย</th><th class="n">หักพัก</th><th class="n">โอทีสุทธิ</th>' +
       '<th>ลา</th><th>โอทีพิเศษ (นาที)</th><th>หมายเหตุ</th><th>ตรวจ</th><th></th></tr>';
     s.days.forEach(function (d, i) {
@@ -347,10 +360,29 @@ function resetDay(i) {
   if (!confirm('ล้างค่าที่แก้เองของวันนี้ กลับไปใช้ค่าจากเครื่องสแกน?')) return;
   call('apiResetDay', $('r' + i).getAttribute('data-key')).then(function () { msg('คืนค่าแล้ว'); PAGES.days(); });
 }
-function saveDay(i) {
-  var tr = $('r' + i), f = {};
+function dayForm(tr) {
+  var f = {};
   Array.prototype.forEach.call(tr.querySelectorAll('input,select'), function (el) { f[el.name] = el.type === 'checkbox' ? el.checked : el.value; });
-  call('apiSaveDay', tr.getAttribute('data-key'), f).then(function () { msg('บันทึกแล้ว'); PAGES.days(); });
+  return f;
+}
+function saveDay(i) {
+  var tr = $('r' + i);
+  call('apiSaveDay', tr.getAttribute('data-key'), dayForm(tr)).then(function () { msg('บันทึกแล้ว'); PAGES.days(); });
+}
+/** Rows edited on the daily page and not saved yet. */
+function markDirty(e) {
+  var tr = e.target.closest && e.target.closest('tr[data-key]');
+  if (!tr) return;
+  tr.classList.add('dirty');
+  var n = document.querySelectorAll('table.days tr.dirty').length;
+  $('saveAll').disabled = !n;
+  $('dirtyN').textContent = n ? 'แก้แล้ว ' + n + ' วัน ยังไม่บันทึก' : 'ยังไม่มีการแก้ไข';
+}
+function saveAllDays() {
+  var rows = document.querySelectorAll('table.days tr.dirty');
+  if (!rows.length) return;
+  var list = Array.prototype.map.call(rows, function (tr) { return { key: tr.getAttribute('data-key'), form: dayForm(tr) }; });
+  call('apiSaveDays', list).then(function (n) { msg('บันทึกแล้ว ' + n + ' วัน'); PAGES.days(); });
 }
 
 /* ---------------------------------------------------------------- payroll of one person */
@@ -428,10 +460,24 @@ function sendSlips(id, email) {
 
 /* ---------------------------------------------------------------- import */
 PAGES.import = function () {
-  var h = '<h2>นำเข้าไฟล์จากเครื่องสแกนนิ้ว</h2><div class="card"><p><input type="file" id="file" accept=".xlsx,.xls"></p>' +
-    '<p>บริษัทของพนักงานใหม่ <select id="icomp">' + companyOptions('') + '</select></p><button onclick="runImport()">นำเข้า</button>' +
-    '<p class="muted">นำเข้าไฟล์เดิมซ้ำได้ วันที่ซ้ำจะเขียนทับเฉพาะข้อมูลจากเครื่องสแกน ค่าที่แก้มือไว้ไม่หาย</p></div><div id="ires"></div><h3>ประวัติการนำเข้า</h3><div id="ilog"></div>';
+  var kind = localStorage.getItem('imp_kind') || 'format', keyBy = localStorage.getItem('imp_key') || 'emp_code';
+  function radio(name, val, cur, label) {
+    return '<label style="margin-right:16px"><input type="radio" name="' + name + '" value="' + val + '"' + (val === cur ? ' checked' : '') + ' onchange="impOpt()"> ' + label + '</label>';
+  }
+  var h = '<h2>นำเข้าเวลาทำงาน</h2>' +
+    '<div class="card blk"><b>1. ดาวน์โหลดไฟล์ Format</b><p class="muted">ไฟล์ Excel ของรอบ ' + esc(S.period) + ' มีรายชื่อพนักงานทุกคน ทุกวันในรอบ พร้อมกะที่จัดไว้และเวลาที่มีอยู่แล้ว ' +
+    'คัดลอกเวลาจากเครื่องสแกนลงช่อง IN / OUT ตรวจให้ถูกต้อง แล้วนำเข้า</p>' +
+    '<p>บริษัท <select id="fcomp"><option value="">ทุกบริษัท</option>' + companyOptions('') + '</select> ' +
+    '<button onclick="downloadFormat(false)">Download Excel Format</button> <button onclick="downloadFormat(true)">Format เปล่า (หัวตารางอย่างเดียว)</button></p></div>' +
+    '<div class="card blk"><b>2. นำเข้าไฟล์</b>' +
+    '<p>ชนิดไฟล์ ' + radio('ikind', 'format', kind, 'ไฟล์ Format ที่ตรวจแล้ว (แนะนำ)') + radio('ikind', 'scan', kind, 'ไฟล์รายงานจากเครื่องสแกน (แบบเดิม)') + '</p>' +
+    '<p id="o_format">จับพนักงานด้วย ' + radio('ikey', 'emp_code', keyBy, 'รหัสพนักงาน') + radio('ikey', 'scan_id', keyBy, 'รหัสเครื่องสแกนของพนักงาน') + '</p>' +
+    '<p id="o_scan">บริษัทของพนักงานใหม่ <select id="icomp">' + companyOptions('') + '</select></p>' +
+    '<p><input type="file" id="file" accept=".xlsx,.xls"> <button class="p" onclick="runImport()">นำเข้า</button></p>' +
+    '<p class="muted">นำเข้าไฟล์ซ้ำได้ วันที่ซ้ำจะเขียนทับเวลาจากไฟล์ ค่าที่แก้มือในหน้า เวลารายวัน ไม่หาย | รอบที่ปิดแล้วจะถูกข้าม</p></div>' +
+    '<div id="ires"></div><h3>ประวัติการนำเข้า</h3><div id="ilog"></div>';
   $('main').innerHTML = h;
+  impOpt();
   call('apiImportLog').then(function (rows) {
     $('ilog').innerHTML = '<table><tr><th>เวลา</th><th>ไฟล์</th><th class="n">พนักงาน</th><th class="n">วัน</th><th>ปัญหา</th></tr>' + rows.map(function (r) {
       var n = r.issues ? r.issues.split('\n').length : 0;
@@ -440,21 +486,78 @@ PAGES.import = function () {
     }).join('') + '</table>';
   });
 };
+function radioVal(name) { var el = document.querySelector('input[name="' + name + '"]:checked'); return el ? el.value : ''; }
+function impOpt() {
+  var kind = radioVal('ikind'), key = radioVal('ikey');
+  localStorage.setItem('imp_kind', kind); localStorage.setItem('imp_key', key);
+  $('o_format').style.display = kind === 'format' ? '' : 'none';
+  $('o_scan').style.display = kind === 'scan' ? '' : 'none';
+}
+function isoSerial(iso) { var p = iso.split('-'); return Math.round((Date.UTC(+p[0], +p[1] - 1, +p[2]) - Date.UTC(1899, 11, 30)) / 86400000); }
+var FORMAT_HEAD = ['รหัสพนักงาน', 'รหัสเครื่องสแกนของพนักงาน', 'ชื่อ-นามสกุล', 'วันที่', 'IN', 'OUT', 'กะ', 'ประเภทลา', 'หมายเหตุ'];
+/** Excel format file for the import. blank = header and one example row only. */
+function downloadFormat(blank) {
+  if (typeof XLSX === 'undefined') { msg('โหลดตัวสร้าง xlsx ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่', 'err'); return; }
+  call('apiFormatTemplate', S.period, $('fcomp').value).then(function (r) {
+    var rows = blank ? [] : r.rows;
+    var aoa = [FORMAT_HEAD].concat(rows.map(function (x) { return x.slice(); }));
+    var ws = XLSX.utils.aoa_to_sheet(aoa);
+    var n = Math.max(rows.length, 300);
+    for (var i = 1; i <= n; i++) {
+      var dc = XLSX.utils.encode_cell({ r: i, c: 3 });
+      if (ws[dc] && ws[dc].v) ws[dc] = { t: 'n', v: isoSerial(ws[dc].v), z: 'dd/mm/yyyy' };
+      [0, 1, 4, 5, 6].forEach(function (c) {
+        var a = XLSX.utils.encode_cell({ r: i, c: c });
+        ws[a] = { t: 's', v: ws[a] && ws[a].v != null ? String(ws[a].v) : '', z: '@' };
+      });
+    }
+    ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: n, c: FORMAT_HEAD.length - 1 } });
+    ws['!cols'] = [12, 14, 26, 12, 8, 8, 12, 20, 24].map(function (w) { return { wch: w }; });
+    ws['!autofilter'] = { ref: 'A1:I' + (n + 1) };
+    var help = [['วิธีกรอกไฟล์ Format นำเข้าเวลาทำงาน'], [''],
+      ['รหัสพนักงาน / รหัสเครื่องสแกนของพนักงาน', 'ต้องมีอย่างน้อย 1 ช่อง ตอนนำเข้าเลือกได้ว่าจะจับพนักงานด้วยรหัสไหน'],
+      ['วันที่', 'วัน/เดือน/ปี เช่น 26/11/2026 (ปี พ.ศ. ก็ได้) 1 แถว = 1 คน 1 วัน'],
+      ['IN / OUT', 'เวลาเข้า-ออก HH:MM เช่น 08:05 ออกหลังเที่ยงคืน ใส่เวลาจริงได้เลย เช่น IN 22:00 OUT 07:00'],
+      ['กะ', 'ไม่บังคับ: รหัสกะ (ด้านล่าง), OFF = วันหยุด, หรือเวลา เช่น 09:00-18:00 ว่าง = ใช้กะที่จัดไว้ในระบบ'],
+      ['ประเภทลา', 'ไม่บังคับ: ต้องตรงกับประเภทลาในระบบ (ด้านล่าง)'],
+      ['หมายเหตุ', 'ไม่บังคับ'], [''], ['รหัสกะ', 'เวลา']].concat(r.shifts.map(function (x) { return [x.code + ' ' + x.name, x.start + '-' + x.end]; }))
+      .concat([['OFF', 'วันหยุด'], [''], ['ประเภทลา']]).concat(r.leaveKinds.map(function (k) { return [k]; }));
+    var ws2 = XLSX.utils.aoa_to_sheet(help);
+    ws2['!cols'] = [{ wch: 36 }, { wch: 90 }];
+    var wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'เวลาทำงาน');
+    XLSX.utils.book_append_sheet(wb, ws2, 'วิธีกรอก');
+    XLSX.writeFile(wb, 'Input_time_' + r.period + (blank ? '_blank' : '') + '.xlsx');
+    msg(blank ? 'ดาวน์โหลด Format เปล่าแล้ว' : 'ดาวน์โหลดแล้ว ' + r.rows.length + ' แถว (' + dmy(r.start) + ' - ' + dmy(r.end) + ')');
+  });
+}
 function runImport() {
   var f = $('file').files[0];
   if (!f) { msg('ยังไม่ได้เลือกไฟล์', 'err'); return; }
   if (typeof XLSX === 'undefined') { msg('โหลดตัวอ่าน xlsx ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่', 'err'); return; }
+  var kind = radioVal('ikind'), keyBy = radioVal('ikey');
   var reader = new FileReader();
   reader.onload = function (e) {
     var wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
     var rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
-    call('apiImportScan', rows, f.name, $('icomp').value).then(function (r) {
-      msg('นำเข้าเสร็จ: พนักงาน ' + r.employees + ' คน (ใหม่ ' + r.newStaff + ') ' + r.days + ' วัน');
+    var p = kind === 'format' ? call('apiImportFormat', rows, f.name, keyBy) : call('apiImportScan', rows, f.name, $('icomp').value);
+    p.then(function (r) {
+      msg('นำเข้าเสร็จ: พนักงาน ' + r.employees + ' คน' + (kind === 'scan' ? ' (ใหม่ ' + r.newStaff + ')' : '') + ' ' + r.days + ' วัน');
       $('ires').innerHTML = '<h3>ปัญหา ' + r.issues.length + ' รายการ</h3><ul>' + r.issues.map(function (i) { return '<li>' + esc(i) + '</li>'; }).join('') + '</ul>';
       return reload();
     });
   };
   reader.readAsArrayBuffer(f);
+}
+
+/** Attendance sheet (PDF) for staff to sign. staffId '' = whole company. */
+function attendanceSheet(staffId, companyCode, out) {
+  call('apiAttendanceSheet', S.period, companyCode || '', staffId || '').then(function (r) {
+    var h = '<p class="ok">สร้างแล้ว ' + r.count + ' คน: <a target="_blank" href="' + esc(r.url) + '">' + esc(r.name) + '</a></p>' +
+      (r.warn.length ? '<p class="warn">ยังมีวันที่ไม่มีข้อมูลหรือสแกนไม่ครบ ตรวจก่อนให้เซ็น: ' + esc(r.warn.join(', ')) + '</p>' : '');
+    if (out && $(out)) $(out).innerHTML = h; else msg('สร้างแบบรับรองเวลาแล้ว ' + r.count + ' คน');
+    if (!(out && $(out))) window.open(r.url, '_blank');
+  });
 }
 
 /* ---------------------------------------------------------------- reports + loans */
@@ -467,6 +570,9 @@ PAGES.reports = function () {
     '<div class="card blk"><b>หนังสือรับรอง 50 ทวิ</b> ปี <input id="rc_y" size="5" value="' + year + '"> บริษัท <select id="rc_c">' + comp + '</select> ' +
     'พนักงาน <select id="rc_s"><option value="">ทุกคน</option>' + S.init.staff.map(function (x) { return '<option value="' + x.id + '">' + esc(x.name) + '</option>'; }).join('') + '</select>' +
     ' <button onclick="cert50()">สร้าง PDF</button><div id="rc_o"></div></div>' +
+    '<div class="card blk"><b>แบบรับรองเวลาทำงาน (ให้พนักงานเซ็น)</b> รอบ ' + esc(S.period) + ' บริษัท <select id="ra_c">' + comp + '</select>' +
+    ' <button onclick="attendanceSheet(\'\', $(\'ra_c\').value, \'ra_o\')">สร้าง PDF</button>' +
+    '<p class="muted">A4 คนละ 1 หน้า: เวลาเข้า-ออกทุกวัน สาย ลา OT ช่องทักท้วง และช่องเซ็นพนักงาน / หัวหน้างาน / ฝ่ายบุคคล</p><div id="ra_o"></div></div>' +
     '<div class="card blk"><b>เงินกู้ / เบิกล่วงหน้า</b> (หักจากเงินเดือนอัตโนมัติทุกรอบ ตั้งแต่รอบเริ่มหัก จนครบ)<div id="ln_o"></div>' +
     '<p>พนักงาน <select id="ln_s">' + S.init.staff.map(function (x) { return '<option value="' + x.id + '">' + esc(x.name) + '</option>'; }).join('') + '</select>' +
     ' ประเภท <select id="ln_k"><option>เงินกู้</option><option>เบิกเงินล่วงหน้า</option></select>' +

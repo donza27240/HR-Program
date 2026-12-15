@@ -200,3 +200,95 @@ function apiCloseLoan(id) {
   audit_('ปิดเงินกู้', id);
   return true;
 }
+
+/* ------------------------------------------------------------------ attendance acknowledgement */
+
+var ATT_CSS = '@page{size:A4;margin:10mm 12mm}body{font-family:"Sarabun",Tahoma,sans-serif;font-size:9pt;line-height:1.25;color:#000;margin:0}' +
+  'table{border-collapse:collapse;width:100%;font-size:inherit}.page{page-break-after:always}.page:last-child{page-break-after:auto}' +
+  '.hd td{border:none;padding:0 0 2pt}.s{font-size:8pt;color:#333}' +
+  '.title{text-align:center;font-size:13pt;font-weight:bold;margin:2pt 0 1pt}.sub{text-align:center;margin-bottom:4pt}' +
+  '.info td{border:none;padding:1pt 0}.g{margin-top:3pt}.g th,.g td{border:0.75pt solid #444;padding:1.5pt 4pt}.g th{background:#e6e6e6}' +
+  '.c{text-align:center}.sum{margin-top:4pt}.sum td{border:0.75pt solid #444;padding:3pt;text-align:center}' +
+  '.decl{margin:6pt 0 8pt;line-height:1.45}.sig td{border:none;text-align:center;width:33%;line-height:1.7;vertical-align:top}';
+
+var TH_DAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+var TH_MONTHS = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+
+function thaiDate_(iso) {
+  var p = String(iso || '').split('-');
+  return p.length === 3 ? (+p[2]) + ' ' + TH_MONTHS[+p[1] - 1] + ' ' + (+p[0] + 543) : '';
+}
+
+/** One A4 page per person: daily times of the period and signature lines. */
+function attendanceHtml_(staff, company, sm, period, docNo) {
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]; }); }
+  function t(m) { return m == null || m === '' ? '' : minToHHMM(((Math.round(m) % 1440) + 1440) % 1440); }
+  function h(m) { return m ? hhmm(m) : ''; }
+  var work = 0, off = 0, leave = 0, late = 0, lateMin = 0, ot = 0, net = 0;
+  var rows = sm.days.map(function (d) {
+    var p = d.date.split('-');
+    var dow = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])).getUTCDay();
+    var hasTime = d.inMin != null || d.outMin != null;
+    if (hasTime) work++;
+    if (d.isOff && !hasTime) off++;
+    if (d.leave) leave++;
+    if (d.lateMin > 0 && d.arrivalGroup === 'สาย') { late++; lateMin += d.lateMin; }
+    var dayOt = (d.otMin || 0) + (d.holidayOtMin || 0) + (d.manualOtMin || 0);
+    ot += dayOt; net += d.netMin > 0 ? d.netMin : 0;
+    var shift = d.isOff ? 'หยุด' : (d.shiftIn != null ? t(d.shiftIn) + '-' + t(d.shiftOut) : '');
+    var note = [d.publicHoliday, d.leave, d.note].filter(function (x) { return x; }).join(' / ');
+    var shade = d.isOff || d.publicHoliday ? ' style="background:#f1f1f1"' : '';
+    return '<tr' + shade + '><td>' + (+p[2]) + '/' + (+p[1]) + '</td><td>' + TH_DAYS[dow] + '</td><td>' + esc(shift) + '</td>' +
+      '<td class="c">' + t(d.inMin) + '</td><td class="c">' + t(d.outMin) + '</td><td class="c">' + h(d.netMin > 0 ? d.netMin : 0) + '</td>' +
+      '<td class="c">' + (d.arrivalGroup === 'สาย' && d.lateMin ? d.lateMin : '') + '</td><td class="c">' + h(dayOt) + '</td>' +
+      '<td>' + esc(note) + '</td><td></td></tr>';
+  }).join('');
+  var co = company || {};
+  return '<div class="page">' +
+    '<table class="hd"><tr><td><b style="font-size:12pt">' + esc(co.name || '') + '</b><br><span class="s">' + esc(co.address || '') + '</span></td>' +
+    '<td style="text-align:right" class="s">เลขที่ ' + esc(docNo) + '</td></tr></table>' +
+    '<div class="title">แบบรับรองเวลาทำงานของพนักงาน</div>' +
+    '<div class="sub">รอบเงินเดือน ' + esc(period) + ' ระหว่างวันที่ ' + thaiDate_(sm.start) + ' ถึงวันที่ ' + thaiDate_(sm.end) + '</div>' +
+    '<table class="info"><tr><td>ชื่อ-สกุล <b>' + esc(staff.name) + '</b></td><td>รหัสพนักงาน <b>' + esc(staff.emp_code || '-') + '</b></td><td>รหัสสแกน <b>' + esc(staff.scan_id || '-') + '</b></td></tr>' +
+    '<tr><td>ตำแหน่ง ' + esc(staff.position || '-') + '</td><td>ฝ่าย ' + esc(staff.department || '-') + '</td><td>ประเภท ' + esc(staff.pay_type || '-') + '</td></tr></table>' +
+    '<table class="g"><tr><th>วันที่</th><th>วัน</th><th>กะ</th><th>เข้า</th><th>ออก</th><th>ชม.สุทธิ</th><th>สาย (นาที)</th><th>OT (ชม.)</th><th>ลา / หมายเหตุ</th><th style="width:16%">พนักงานทักท้วง</th></tr>' +
+    rows + '</table>' +
+    '<table class="sum"><tr><td>วันที่มีเวลาทำงาน <b>' + work + '</b> วัน</td><td>วันหยุด <b>' + off + '</b> วัน</td><td>ลา <b>' + leave + '</b> วัน</td>' +
+    '<td>มาสาย <b>' + late + '</b> ครั้ง (' + lateMin + ' นาที)</td><td>OT รวม <b>' + hhmm(ot) + '</b> ชม.</td></tr></table>' +
+    '<p class="decl">ข้าพเจ้าได้ตรวจสอบวัน เวลาเข้า-ออกงาน วันลา และชั่วโมงทำงานล่วงเวลาข้างต้นแล้ว ' +
+    '<b>&#9744; ถูกต้องครบถ้วน</b> &nbsp; <b>&#9744; ไม่ถูกต้อง</b> ตามที่ระบุในช่อง "พนักงานทักท้วง" ' +
+    'และรับทราบว่าบริษัทจะใช้ข้อมูลนี้ในการคำนวณค่าจ้างของรอบเงินเดือนนี้</p>' +
+    '<table class="sig"><tr>' +
+    ['พนักงาน', 'หัวหน้างาน', 'ฝ่ายบุคคล'].map(function (r) {
+      return '<td>ลงชื่อ ..........................................<br>(' + (r === 'พนักงาน' ? esc(staff.name) : '..........................................') + ')<br>' + r +
+        '<br>วันที่ ........ / ........ / ........</td>';
+    }).join('') + '</tr></table></div>';
+}
+
+/**
+ * Attendance sheets to print and sign. One PDF, one page per person.
+ * staffId '' = every active staff of the company ('' = all companies). File in Drive "HR Payslips/<period>".
+ */
+function apiAttendanceSheet(period, companyCode, staffId) {
+  requireUser_();
+  var ctx = loadContext_();
+  var list = ctx.staff.filter(function (s) {
+    if (staffId) return s.id === String(staffId);
+    return s.active !== '0' && (!companyCode || s.company_code === companyCode);
+  });
+  var pages = [], warn = [];
+  list.forEach(function (s, i) {
+    var sm = summaryFor_(s, period, ctx);
+    if (!sm.days.length) return;
+    if (sm.noData || sm.missingScan) warn.push(s.name + ' (' + sm.status.replace(/^ต้องตรวจสอบ: /, '') + ')');
+    var company = ctx.companies.filter(function (c) { return c.code === s.company_code; })[0];
+    pages.push(attendanceHtml_(s, company, sm, period, 'AT-' + period.replace('-', '') + '-' + ('000' + (pages.length + 1)).slice(-4)));
+  });
+  if (!pages.length) throw new Error('ไม่มีพนักงานที่มีวันทำงานในรอบ ' + period);
+  var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' + ATT_CSS +
+    '</style></head><body>' + pages.join('') + '</body></html>';
+  var name = 'รับรองเวลา_' + period + (staffId ? '_' + (list[0].emp_code || list[0].id) : (companyCode ? '_บริษัท' + companyCode : '_ทุกบริษัท')) + '.pdf';
+  var file = slipFolder_(period).createFile(Utilities.newBlob(html, 'text/html', 'a.html').getAs('application/pdf').setName(name));
+  audit_('ออกแบบรับรองเวลา', period + ' ' + pages.length + ' คน');
+  return { count: pages.length, name: name, url: 'https://drive.google.com/file/d/' + file.getId() + '/view', warn: warn };
+}
