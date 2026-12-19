@@ -15,6 +15,16 @@
     --good: #2f7a4f; --good-soft: #e7f3ec; --bad: #b4372f; --bad-soft: #fbecea; --warn-soft: #fdf6e7; --warn-line: #ecd9a8;
     --r-ctl: 8px; --r-card: 12px; --ease: cubic-bezier(.2, .7, .3, 1);
     --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+    --hover: #fafbfc; --dirty: #eaf2fb; --weekend: #eef0f3; --changed: #fff3c4; --accent-hover: #18304f;
+  }
+  /* dark mode: html[data-theme=dark], set by applyTheme() */
+  :root[data-theme=dark] {
+    color-scheme: dark;
+    --bg: #14171c; --surface: #1c2027; --sunk: #232831; --line: rgba(230, 236, 245, .09); --line2: rgba(230, 236, 245, .18);
+    --text: #e6e9ee; --text2: #b3bac6; --muted: #808a99;
+    --accent: #3f6aa3; --accent-soft: #23324a; --accent-ink: #9dbbe3; --accent-hover: #4b78b3;
+    --good: #6cc38f; --good-soft: #1d3327; --bad: #ef8a80; --bad-soft: #3a2222; --warn-soft: #352d1a; --warn-line: #6b5a2c;
+    --hover: #232831; --dirty: #1f2d40; --weekend: #262b34; --changed: #4a4120;
   }
   * { box-sizing: border-box; }
   body { font-family: "IBM Plex Sans Thai", "Leelawadee UI", Tahoma, sans-serif; font-size: 14px; line-height: 1.5; margin: 0; background: var(--bg); color: var(--text); }
@@ -60,7 +70,7 @@
   th.n { font-family: inherit; }
   tr:first-child th:first-child { border-top-left-radius: var(--r-card); } tr:first-child th:last-child { border-top-right-radius: var(--r-card); }
   tr:last-child td { border-bottom: none; }
-  tr:hover td { background: #fafbfc; }
+  tr:hover td { background: var(--hover); }
   tr.flag td { background: var(--warn-soft); } tr.flag td:first-child { box-shadow: inset 3px 0 0 #d9a63a; }
   tr.off td { background: var(--sunk); color: var(--muted); }
   /* daily times: taller scroll area, compact rows, unsaved rows marked */
@@ -71,7 +81,7 @@
   table.days td:first-child, table.days th:first-child { position: sticky; left: 0; z-index: 2; background: inherit; }
   table.days th:first-child { z-index: 3; background: var(--sunk); }
   table.days tr td:first-child { background: var(--surface); }
-  table.days tr.dirty td { background: #eaf2fb; } table.days tr.dirty td:first-child { box-shadow: inset 3px 0 0 #1f3a5f; }
+  table.days tr.dirty td { background: var(--dirty); } table.days tr.dirty td:first-child { box-shadow: inset 3px 0 0 var(--accent-ink); }
   .savebar { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; padding: 8px 0; background: var(--bg); }
   td.warn { font-size: 13px; }
   .card table { border: none; border-radius: 0; margin: 0; }
@@ -125,11 +135,11 @@
   button:disabled { opacity: .45; cursor: default; transform: none; }
   td button { height: 28px; padding: 0 10px; font-size: 13px; }
   button.p, p > button:first-child { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.p:hover, p > button:first-child:hover { background: #18304f; }
+  button.p:hover, p > button:first-child:hover { background: var(--accent-hover); }
 
   /* feedback */
   #msg { position: fixed; right: 24px; bottom: 24px; max-width: 520px; padding: 12px 16px; border-radius: var(--r-card); display: none; white-space: pre-wrap; z-index: 9; cursor: pointer;
-    background: var(--text); color: #fff; box-shadow: 0 8px 24px rgba(20, 28, 40, .18); animation: rise .2s var(--ease); }
+    background: var(--text); color: var(--surface); box-shadow: 0 8px 24px rgba(20, 28, 40, .18); animation: rise .2s var(--ease); }
   #msg.ok { display: block; } #msg.err { display: block; background: var(--bad); }
   #busy { position: fixed; left: 248px; right: 0; top: 0; height: 2px; background: var(--accent); display: none; z-index: 9; transform-origin: left; animation: load 1.2s var(--ease) infinite; }
   @keyframes load { from { transform: scaleX(0); } to { transform: scaleX(1); opacity: .2; } }
@@ -155,6 +165,16 @@
     main { padding: 20px 16px; } #busy { left: 0; } .cols { grid-template-columns: 1fr; } .stat.hero { grid-column: auto; }
   }
 </style>
+<script>
+/* Theme before first paint: saved choice, else the computer's setting. */
+function applyTheme(t) { document.documentElement.setAttribute('data-theme', t); }
+(function () { var t = null; try { t = localStorage.getItem('hr_theme'); } catch (e) {}
+  applyTheme(t || (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')); })();
+function toggleTheme() {
+  var t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  applyTheme(t); try { localStorage.setItem('hr_theme', t); } catch (e) {}
+}
+</script>
 </head>
 <body>
 <div class="app">
@@ -1001,13 +1021,13 @@ PAGES.roster = function () {
       '<p class="muted">กะ: ' + r.shifts.map(function (x) { return '<b>' + esc(x.code) + '</b> ' + esc(x.name) + ' ' + esc(x.start) + '-' + esc(x.end); }).join(' | ') +
       ' | หยุด = วันหยุด | ช่องว่าง = ใช้กะจากไฟล์สแกน (แสดงตัวเทาใต้ช่อง) แก้รายการกะที่หน้า ตั้งค่า</p>';
     h += '<div style="overflow:auto"><table><tr><th><input type="checkbox" onclick="Array.prototype.forEach.call(document.querySelectorAll(\'.rs\'),function(c){c.checked=this.checked},this)"></th><th>พนักงาน</th>' +
-      r.dates.map(function (d) { var wd = (new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7; return '<th style="' + (wd >= 5 ? 'background:#eef0f3' : '') + '">' + WD[wd] + '<br>' + d.substr(8, 2) + '/' + d.substr(5, 2) + '</th>'; }).join('') + '</tr>';
+      r.dates.map(function (d) { var wd = (new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7; return '<th style="' + (wd >= 5 ? 'background:var(--weekend)' : '') + '">' + WD[wd] + '<br>' + d.substr(8, 2) + '/' + d.substr(5, 2) + '</th>'; }).join('') + '</tr>';
     r.staff.forEach(function (s) {
       h += '<tr><td><input type="checkbox" class="rs" value="' + s.id + '"></td><td style="white-space:nowrap">' + esc(s.code) + ' ' + esc(s.name) + '</td>' + r.dates.map(function (d) {
         if ((s.start && d < s.start) || (s.end && d > s.end)) return '<td class="muted">-</td>';
         var c = r.cells[s.id + '|' + d] || {};
         var hint = c.leave ? 'ลา' : (c.scanOff ? 'หยุด*' : (c.scanShift || ''));
-        return '<td style="' + (c.hasScan ? 'background:var(--good-soft)' : '') + '"><select data-k="' + s.id + '|' + d + '" onchange="SCH_CHANGED[this.getAttribute(\'data-k\')]=this.value;this.style.background=\'#fff3c4\'">' + opts(c.plan) + '</select>' +
+        return '<td style="' + (c.hasScan ? 'background:var(--good-soft)' : '') + '"><select data-k="' + s.id + '|' + d + '" onchange="SCH_CHANGED[this.getAttribute(\'data-k\')]=this.value;this.style.background=\'var(--changed)\'">' + opts(c.plan) + '</select>' +
           (hint ? '<br><span class="muted" style="font-size:10px">' + esc(hint) + '</span>' : '') + '</td>';
       }).join('') + '</tr>';
     });
@@ -1095,7 +1115,7 @@ function start() {
     var me = S.init.me || {};
     document.body.className = me.role === 'viewer' ? 'viewer' : '';
     $('who').innerHTML = '<b>' + esc(me.name || me.email || '') + '</b><span>' + esc((S.init.roles || {})[me.role] || '') + '</span>' +
-      (TOKEN ? '<a class="l" onclick="logout()">ออกจากระบบ</a>' : '');
+      '<a class="l" onclick="toggleTheme()">สลับโหมดมืด/สว่าง</a><br>' + (TOKEN ? '<a class="l" onclick="logout()">ออกจากระบบ</a>' : '');
     go(typeof START !== 'undefined' ? START : 'dash');
   }).catch(function (e) {
     // First load failed without a login (e.g. the link was opened by someone who is not the owner): show the login form.

@@ -3,6 +3,14 @@
 อัปเดตล่าสุด: 2026-12-20
 -improve webapp for faster result.
 -add company calendar (HR page + employee portal).
+-add dark mode (toggle in HR sidebar + portal header, follows device setting until chosen).
+
+# UI
+![ui-dark-dash](docs/ui-dark-dash.png)
+![ui-dark-days](docs/ui-dark-days.png)
+![ui-calendar](docs/ui-calendar.png)
+![portol-Dark](docs/portol-Dark.png)
+![portal-calendar](docs/portal-calendar.png)
 
 ## ไฟล์
 | ไฟล์ใน Apps Script | หน้าที่ |
