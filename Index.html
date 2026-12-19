@@ -93,6 +93,22 @@
   .card > select, .card > input, .card > button, p > select, p > input, p > button, .card > div > select { margin: 2px 6px 2px 2px; }
   .card > b:first-child { display: block; font-weight: 600; margin-bottom: 8px; }
   .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-bottom: 24px; }
+  /* dashboard layout: 5 stat columns, then wide card + side column */
+  .stats.dash { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 12px; } .stats.dash .stat.hero { grid-column: auto; }
+  .dgrid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px; align-items: start; margin-bottom: 12px; }
+  .dgrid > div > .card { margin: 0 0 12px; display: block; } .dgrid > div > .card:last-child { margin-bottom: 0; }
+  .dgrid .card table { width: 100%; } .dgrid td:first-child { white-space: normal; }
+  .dgrid ul { margin: 4px 0 0; padding: 0; list-style: none; } .dgrid li { padding: 6px 0; border-bottom: 1px solid var(--line); } .dgrid li:last-child { border: none; }
+  .dgrid h3 { font-size: 13px; font-weight: 500; color: var(--text2); margin: 16px 0 0; } .dgrid h3:first-of-type { margin-top: 8px; }
+  .trend { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; align-items: end; height: 168px; margin-top: 16px; }
+  .trend > div { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; gap: 4px; }
+  .trend i { display: block; width: 100%; max-width: 44px; background: var(--line2); border-radius: 4px 4px 0 0; min-height: 2px; }
+  .trend .on i { background: var(--accent); }
+  .trend span { font: 400 11px var(--mono); color: var(--muted); } .trend .on span { color: var(--text); }
+  .tsum { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; text-align: center; }
+  .tsum div { background: var(--sunk); border-radius: var(--r-ctl); padding: 8px 4px; font-size: 12px; color: var(--text2); }
+  .tsum b { display: block; font: 500 20px var(--mono); color: var(--text); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; }
   .stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 16px 20px; }
   .stat .k { color: var(--text2); font-size: 13px; }
   .stat .v { font: 500 26px/1.3 var(--mono); font-variant-numeric: tabular-nums; margin: 4px 0 2px; letter-spacing: -.02em; }
@@ -158,11 +174,13 @@
   label.f2 { display: block; color: var(--text2); font-size: 13px; margin-bottom: 4px; }
   #lg_k { font: 500 20px var(--mono); letter-spacing: .3em; text-align: center; }
   body.viewer main::before { content: "บัญชีนี้ดูได้อย่างเดียว"; display: block; margin-bottom: 16px; padding: 8px 12px; border-radius: var(--r-ctl); background: var(--accent-soft); color: var(--accent-ink); font-size: 13px; }
+  @media (max-width: 1200px) { .dgrid { grid-template-columns: 1fr; } .stats.dash { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 900px) {
     .app { grid-template-columns: 1fr; }
     nav { position: static; height: auto; flex-direction: row; flex-wrap: wrap; padding: 12px; }
     nav .grp { display: none; } nav .brand, nav .per { padding-bottom: 8px; }
     main { padding: 20px 16px; } #busy { left: 0; } .cols { grid-template-columns: 1fr; } .stat.hero { grid-column: auto; }
+    .stats.dash { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 </style>
 <script>
@@ -285,6 +303,7 @@ function logout() {
 function go(page, staffId) {
   if (document.querySelector('table.days tr.dirty') && !confirm('มีเวลาที่แก้แล้วยังไม่บันทึก ออกจากหน้านี้เลยไหม?')) return;
   S.page = page;
+  S.trend = null; // cost trend is cached only while the company picker on the dashboard changes
   if (staffId) S.staffId = String(staffId);
   Array.prototype.forEach.call(document.querySelectorAll('nav a'), function (a) { a.className = a.getAttribute('data-p') === page ? 'on' : ''; });
   PAGES[page]();
@@ -756,12 +775,12 @@ PAGES.dash = function () {
       return '<div class="stat ' + (cls || '') + '"><div class="k">' + k + '</div><div class="v">' + v + (unit ? '<small>' + unit + '</small>' : '') + '</div>' + (sub ? '<div class="s">' + sub + '</div>' : '') + '</div>';
     }
     function list(title, rows) {
-      return '<div class="card"><b>' + title + '</b>' + (rows.length ? '<ul>' + rows.map(function (r) {
-        return '<li>' + esc(r.name) + '<span class="muted" style="float:right;font-family:var(--mono)">' + esc(dmy(r.date) || r.date) + '</span></li>'; }).join('') + '</ul>' : '<p class="muted">ไม่มี</p>') + '</div>';
+      return '<h3>' + title + '</h3>' + (rows.length ? '<ul>' + rows.map(function (r) {
+        return '<li>' + esc(r.name) + '<span class="muted" style="float:right;font-family:var(--mono)">' + esc(dmy(r.date) || r.date) + '</span></li>'; }).join('') + '</ul>' : '<p class="muted" style="margin:4px 0 0">ไม่มี</p>');
     }
     var pct = d.headcount ? Math.round(t.ready / d.headcount * 100) : 0;
     var h = '<h2>ภาพรวม รอบ <span style="font-family:var(--mono);font-weight:500">' + esc(d.period) + '</span></h2>' +
-      '<div class="stats">' +
+      '<div class="stats dash">' +
       stat('ยอดสุทธิที่ต้องจ่าย', baht(t.net), 'บาท', 'ค่าจ้างรวม ' + baht(t.gross) + ' · ประกันสังคม ' + baht(t.sso), 'hero') +
       stat('พร้อมออกสลิป', t.ready + '<small>/ ' + d.headcount + ' คน</small>', '', (t.noData ? '<span class="warn">วันไม่มีข้อมูล ' + t.noData + ' วัน</span>' : 'ข้อมูลครบ') +
         '<div class="bar"><i style="width:' + pct + '%"></i></div>') +
@@ -770,12 +789,65 @@ PAGES.dash = function () {
       stat('คำขอรออนุมัติ', '<a class="l" style="border:none" onclick="go(\'requests\')">' + d.pendingRequests + '</a>', 'รายการ') +
       stat('ตำแหน่งเปิดรับ', '<a class="l" style="border:none" onclick="go(\'recruit\')">' + d.openJobs + '</a>', 'ตำแหน่ง',
         Object.keys(d.candidateStages).map(function (k) { return esc(k) + ' ' + d.candidateStages[k]; }).join(' · ')) +
-      '</div>' + costCard(d) + '<div class="cols"><div class="card"><b>แยกตามบริษัท</b><table style="width:100%"><tr><th>บริษัท</th><th class="n">คน</th><th class="n">ค่าจ้างรวม</th><th class="n">สุทธิ</th><th class="n">โอที</th></tr>' +
+      '</div>' +
+      '<div class="dgrid"><div>' + costCard(d) + '</div><div>' +
+      '<div class="card" id="trendCard"><b>ค่าใช้จ่ายบริษัท 6 รอบล่าสุด</b><p class="muted">กำลังคำนวณ...</p></div>' + todayCard(d) + '</div></div>' +
+      '<div class="dgrid"><div><div class="card"><b>แยกตามบริษัท</b><table><tr><th>บริษัท</th><th class="n">คน</th><th class="n">ค่าจ้างรวม</th><th class="n">สุทธิ</th><th class="n">โอที</th></tr>' +
       Object.keys(d.byCompany).map(function (k) { var b = d.byCompany[k]; return '<tr><td>' + esc(k) + '</td><td class="n">' + b.headcount + '</td><td class="n">' + baht(b.gross) + '</td><td class="n">' + baht(b.net) + '</td><td class="n">' + hm(b.otMin) + '</td></tr>'; }).join('') +
-      '</table></div>' + list('ครบทดลองงานใน 30 วัน', d.probation) + list('สิ้นสุดสัญญาใน 30 วัน', d.contracts) + list('วันเกิดเดือนนี้', d.birthdays) + '</div>';
+      '</table></div></div><div><div class="card"><b>แจ้งเตือน</b>' +
+      list('ครบทดลองงานใน 30 วัน', d.probation) + list('สิ้นสุดสัญญาใน 30 วัน', d.contracts) + list('วันเกิดเดือนนี้', d.birthdays) + '</div></div></div>';
     $('main').innerHTML = h;
+    loadTrend(d.period);
   });
 };
+
+/** Bar chart of company cost over the last 6 periods. Follows the company picked in the cost card. */
+function loadTrend(period) {
+  var key = S.costCo || 'ALL';
+  (S.trend && S.trend.period === period ? Promise.resolve(S.trend.rows) : call('apiCostTrend', period)).then(function (rows) {
+    S.trend = { period: period, rows: rows };
+    var box = $('trendCard');
+    if (!box) return;
+    var vals = rows.map(function (r) { return (r.costs[key] || {}).employerCost || 0; });
+    var max = Math.max.apply(null, vals) || 1, cur = vals[5], prev = vals[4];
+    var diff = prev ? Math.round((cur - prev) / prev * 1000) / 10 : null;
+    function short(v) { return v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'k' : String(Math.round(v)); }
+    box.innerHTML = '<b>ค่าใช้จ่ายบริษัท 6 รอบล่าสุด</b>' +
+      '<div class="muted" style="font-size:13px">รอบนี้ ' + baht(cur) + ' บาท' +
+      (diff === null ? '' : ' · ' + (diff >= 0 ? '+' : '') + diff + '% จากรอบก่อน') + '</div>' +
+      '<div class="trend">' + rows.map(function (r, i) {
+        return '<div class="' + (i === 5 ? 'on' : '') + '" title="' + esc(r.period) + ': ' + baht(vals[i]) + ' บาท"><span>' + short(vals[i]) + '</span>' +
+          '<i style="height:' + Math.round(vals[i] / max * 120) + 'px"></i><span>' + r.period.substr(5, 2) + '/' + r.period.substr(2, 2) + '</span></div>';
+      }).join('') + '</div>';
+  });
+}
+
+/** Today from data that updates as soon as it is saved: who works which shift, who is on leave or off,
+ * leave waiting for approval, holidays and events. Follows the company picked in the cost card. */
+function todayCard(d) {
+  var key = S.costCo && S.costCo !== 'ALL' ? S.costCo : null;
+  function mine(r) { return key === null || r.company_code === key; }
+  var list = d.today.list.filter(mine), pending = d.today.pending.filter(mine);
+  var events = d.today.days.events.filter(function (e) { return key === null || !e.company_code || e.company_code === key; });
+  var groups = { work: [], leave: [], off: [] }, shifts = {};
+  list.forEach(function (r) { groups[r.state].push(r); if (r.state === 'work') (shifts[r.detail] = shifts[r.detail] || []).push(r.name); });
+  function cell(n, label) { return '<div><b>' + n + '</b>' + label + '</div>'; }
+  function section(title, items) { return items.length ? '<h3>' + title + '</h3><ul>' + items.join('') + '</ul>' : ''; }
+  function li(color, name, right) {
+    return '<li><span class="dot" style="background:' + color + '"></span>' + name + (right ? '<span class="muted" style="float:right">' + right + '</span>' : '') + '</li>';
+  }
+  var bday = (d.birthdays || []).filter(function (b) { return b.date === d.today.date.substr(5); });
+  return '<div class="card"><b>วันนี้</b> <span class="muted" style="font-family:var(--mono)">' + esc(dmy(d.today.date)) + '</span>' +
+    '<div class="tsum">' + cell(groups.work.length, 'เข้ากะ') + cell(groups.leave.length, 'ลา') +
+    cell(groups.off.length, 'หยุด') + cell(pending.length, 'ลารออนุมัติ') + '</div>' +
+    section('วันหยุด / กิจกรรม', d.today.days.holidays.map(function (h) { return li('var(--bad)', esc(h)); })
+      .concat(events.map(function (e) { return li('var(--accent-ink)', esc(e.title), esc(e.note || '')); }))) +
+    section('เข้ากะ', Object.keys(shifts).sort().map(function (k) { return li('var(--good)', esc(k), shifts[k].length + ' คน'); })) +
+    section('ลา', groups.leave.map(function (r) { return li('var(--accent-ink)', esc(r.name), esc(r.detail)); })) +
+    section('ลารออนุมัติ', pending.map(function (r) { return li('var(--muted)', '<a class="l" onclick="go(\'requests\')">' + esc(r.name) + '</a>', esc(r.leave)); })) +
+    section('วันเกิดวันนี้', bday.map(function (b) { return li('var(--good)', esc(b.name)); })) +
+    '</div>';
+}
 
 /** Company cost of the period: pay, OT, and employer contributions (SSO, Employee Welfare Fund, provident fund). */
 function costCard(d) {

@@ -321,9 +321,66 @@ function apiDashboard(period) {
     ewf: { start: ctx.c.ewf_start_period, min: num_(ctx.c, 'ewf_min_staff', 10), rate: ctx.c.ewf_rate, employerRate: ctx.c.ewf_employer_rate },
     hires: hires, leavers: leavers, turnoverPct: active.length ? Math.round(leavers / active.length * 1000) / 10 : 0,
     pendingRequests: readTable_('Requests').filter(function (r) { return r.status === 'รออนุมัติ'; }).length,
-    probation: probation, contracts: contracts, birthdays: birthdays, candidateStages: stages,
+    probation: probation, contracts: contracts, birthdays: birthdays, candidateStages: stages, today: todayStatus_(ctx, active),
     openJobs: readTable_('Jobs').filter(function (j) { return j.status === 'เปิดรับ'; }).length
   };
+}
+
+/**
+ * Today for the dashboard, from data that changes as soon as HR or staff save it (not from scans):
+ * list: one row per active staff, state work (shift label in detail), leave (leave name) or off;
+ * pending: leave requests waiting for approval that cover today; days: holidays and events of today.
+ */
+function todayStatus_(ctx, active) {
+  var today = ctx.today, rows = {};
+  readDays_(today, today).forEach(function (d) { rows[d.staff_id] = d; });
+  var byId = {}, list = [];
+  active.forEach(function (s) {
+    if ((s.start_date && today < s.start_date) || (s.end_date && today > s.end_date)) return;
+    byId[s.id] = s;
+    var hol = ctx.holidays.filter(function (h) { return h.date === today && (!h.company_code || h.company_code === s.company_code); })[0];
+    var row = rows[s.id] || { key: s.id + '|' + today, staff_id: String(s.id), date: today, day_off: '0', virtual: true };
+    var e = effectiveDay(row), state, detail = '';
+    if (e.leave) { state = 'leave'; detail = e.leave; }
+    else if (e.isOff || hol) { state = 'off'; detail = hol ? hol.name || 'วันหยุดนักขัตฤกษ์' : ''; }
+    else {
+      state = 'work';
+      detail = row.plan_shift && row.plan_shift !== 'OFF' ? row.plan_shift : e.shiftIn != null ? minToHHMM(e.shiftIn) + '-' + minToHHMM(e.shiftOut) : 'ไม่ระบุกะ';
+    }
+    list.push({ name: s.name, company_code: s.company_code || '', state: state, detail: detail });
+  });
+  var pending = readTable_('Requests').filter(function (r) {
+    return r.type === 'leave' && r.status === 'รออนุมัติ' && byId[r.staff_id] && r.date_from <= today && (r.date_to || r.date_from) >= today;
+  }).map(function (r) { var s = byId[r.staff_id]; return { name: s.name, company_code: s.company_code || '', leave: r.leave_name }; });
+  return { date: today, list: list, pending: pending, days: companyDays_([today], '')[today] };
+}
+
+/** Company cost of the 6 periods up to `period`, per company ('ALL' = every company): [{period, costs: {key: {wages, employerCost, net}}}]. */
+function apiCostTrend(period) {
+  requireUser_();
+  if (!/^\d{4}-\d{2}$/.test(String(period))) throw new Error('รอบไม่ถูกต้อง');
+  var periods = [];
+  for (var i = 5; i >= 0; i--) {
+    var m = +period.substr(0, 4) * 12 + (+period.substr(5, 2) - 1) - i;
+    periods.push(Math.floor(m / 12) + '-' + pad2(m % 12 + 1));
+  }
+  var startDay = num_(config_(), 'cycle_start_day', 26);
+  var ctx = loadContext_({ from: periodRange(periods[0], startDay).start, to: periodRange(period, startDay).end });
+  return periods.map(function (p) {
+    var r = periodRange(p, startDay), costs = {};
+    ctx.staff.forEach(function (s) {
+      // Staff employed during the period: active now, or left on/after its first day.
+      if (s.active === '0' && !(s.end_date && s.end_date >= r.start)) return;
+      if ((s.start_date && s.start_date > r.end) || (s.end_date && s.end_date < r.start)) return;
+      var sm = summaryFor_(s, p, ctx);
+      ['ALL', s.company_code || ''].forEach(function (k) {
+        var o = costs[k] = costs[k] || { wages: 0, employerCost: 0, net: 0 };
+        o.wages += sm.wages; o.employerCost += sm.employerCost; o.net += sm.net;
+      });
+    });
+    for (var k in costs) for (var f in costs[k]) costs[k][f] = money(costs[k][f]);
+    return { period: p, costs: costs };
+  });
 }
 
 /* ------------------------------------------------------------------ company calendar */

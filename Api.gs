@@ -71,6 +71,9 @@ function loadContext_(opts) {
     var pr = periodRange(opts.period, num_(c, 'cycle_start_day', 26));
     dayRows = readDays_(pr.start, pr.end);
     range = { from: pr.start, to: pr.end };
+  } else if (opts.from) {
+    dayRows = readDays_(opts.from, opts.to);
+    range = { from: opts.from, to: opts.to };
   } else if (opts.year) dayRows = readDays_(opts.year + '-01-01', opts.year + '-12-31');
   else dayRows = readTable_('Days');
   dayRows.forEach(function (d) { (daysByStaff[d.staff_id] = daysByStaff[d.staff_id] || []).push(d); });
