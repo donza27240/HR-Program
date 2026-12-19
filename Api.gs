@@ -47,7 +47,16 @@ function requireUser_() {
 
 /* ------------------------------------------------------------------ context */
 
-function loadContext_() {
+/**
+ * Everything the pay calculation needs. opts limits the Days rows that are read (the slow part):
+ *   {period: 'yyyy-mm'} = the dates of that pay period (summaryFor_ reads the whole year itself
+ *                         for the leave balance of staff leaving in the period)
+ *   {year: 'yyyy'}      = that calendar year
+ *   {days: false}       = no Days rows
+ *   none                = all Days rows
+ */
+function loadContext_(opts) {
+  opts = opts || {};
   var c = config_();
   var rules = readTable_('ArrivalRules').sort(function (a, b) { return +a.from_min - +b.from_min; });
   var levels = {};
@@ -56,11 +65,20 @@ function loadContext_() {
   var staffById = {};
   staff.forEach(function (s) { staffById[s.id] = s; });
   var daysByStaff = {};
-  readTable_('Days').forEach(function (d) { (daysByStaff[d.staff_id] = daysByStaff[d.staff_id] || []).push(d); });
+  var dayRows, range = null;
+  if (opts.days === false) dayRows = [];
+  else if (opts.period) {
+    var pr = periodRange(opts.period, num_(c, 'cycle_start_day', 26));
+    dayRows = readDays_(pr.start, pr.end);
+    range = { from: pr.start, to: pr.end };
+  } else if (opts.year) dayRows = readDays_(opts.year + '-01-01', opts.year + '-12-31');
+  else dayRows = readTable_('Days');
+  dayRows.forEach(function (d) { (daysByStaff[d.staff_id] = daysByStaff[d.staff_id] || []).push(d); });
   return {
     c: c, rules: rules, levels: levels, leaveKinds: readTable_('LeaveKinds'), companies: readTable_('Companies'),
     staff: staff, staffById: staffById, daysByStaff: daysByStaff, items: readTable_('PayItems'), today: todayIso_(),
-    holidays: readTable_('Holidays'), loans: readTable_('Loans'), adjusts: readTable_('LeaveAdjust')
+    holidays: readTable_('Holidays'), loans: readTable_('Loans'), adjusts: readTable_('LeaveAdjust'),
+    range: range // null = every Days row was read
   };
 }
 
@@ -101,7 +119,8 @@ function summaryFor_(staff, period, ctx) {
     var annual = ctx.c.annual_leave_name || 'ลาพักร้อน';
     var kinds = ctx.leaveKinds.filter(function (k) { return k.name === annual; });
     if (kinds.length) {
-      var lb = leaveBalance([staff], ctx.daysByStaff, kinds, ctx.adjusts || [], staff.end_date.substr(0, 4))[0];
+      var y = staff.end_date.substr(0, 4);
+      var lb = leaveBalance([staff], yearDaysByStaff_(ctx, y), kinds, ctx.adjusts || [], y)[0];
       opts.annualLeft = Math.max(0, lb.left[annual] || 0);
     }
   }
@@ -129,13 +148,23 @@ function ewfApplies_(code, period, ctx) {
   return companyHeadcount_(code, period, ctx) >= num_(ctx.c, 'ewf_min_staff', 10);
 }
 
-function periodsFrom_(ctx) {
+/** Days of a whole calendar year grouped by staff. Uses ctx when it already holds every row, else reads once per year. */
+function yearDaysByStaff_(ctx, year) {
+  if (!ctx.range) return ctx.daysByStaff;
+  ctx._years = ctx._years || {};
+  if (!ctx._years[year]) {
+    var by = {};
+    readDays_(year + '-01-01', year + '-12-31').forEach(function (d) { (by[d.staff_id] = by[d.staff_id] || []).push(d); });
+    ctx._years[year] = by;
+  }
+  return ctx._years[year];
+}
+
+function periodsFrom_(ctx, dates) {
   var startDay = num_(ctx.c, 'cycle_start_day', 26);
   var set = {};
   set[periodOf(ctx.today, startDay)] = true;
-  Object.keys(ctx.daysByStaff).forEach(function (k) {
-    ctx.daysByStaff[k].forEach(function (d) { set[periodOf(d.date, startDay)] = true; });
-  });
+  dates.forEach(function (d) { set[periodOf(d, startDay)] = true; });
   return Object.keys(set).sort().reverse();
 }
 
@@ -149,12 +178,10 @@ function stripDays_(sm) {
 
 function apiInit() {
   requireUser_();
-  var ctx = loadContext_();
-  var periods = periodsFrom_(ctx);
-  var latest = '';
-  Object.keys(ctx.daysByStaff).forEach(function (k) {
-    ctx.daysByStaff[k].forEach(function (d) { if (d.scan_in && d.date > latest) latest = d.date; });
-  });
+  var ctx = loadContext_({ days: false });
+  var dd = daysDates_();
+  var periods = periodsFrom_(ctx, dd.dates);
+  var latest = dd.latestScan;
   return {
     periods: periods,
     period: latest ? periodOf(latest, num_(ctx.c, 'cycle_start_day', 26)) : periods[0],
@@ -169,7 +196,7 @@ function apiInit() {
 
 function apiSummary(period) {
   requireUser_();
-  var ctx = loadContext_();
+  var ctx = loadContext_({ period: period });
   return ctx.staff.filter(function (s) { return s.active !== '0'; }).map(function (s) {
     var company = ctx.companies.filter(function (x) { return x.code === s.company_code; })[0];
     return { staff: s, company: company ? company.name : '', sm: stripDays_(summaryFor_(s, period, ctx)) };
@@ -178,7 +205,7 @@ function apiSummary(period) {
 
 function apiDays(staffId, period) {
   requireUser_();
-  var ctx = loadContext_();
+  var ctx = loadContext_({ period: period });
   var s = ctx.staffById[staffId];
   if (!s) throw new Error('ไม่พบพนักงาน');
   return { staff: s, sm: summaryFor_(s, period, ctx), shifts: readTable_('Shifts') };
@@ -193,7 +220,8 @@ function apiDays(staffId, period) {
  */
 function apiSaveDay(key, form) {
   requireUser_();
-  var day = readTable_('Days').filter(function (d) { return d.key === key; })[0];
+  var date = String(key).split('|')[1] || '';
+  var day = readDays_(date, date).filter(function (d) { return d.key === key; })[0];
   var isNew = !day;
   day = applyDayForm_(day, key, form, readTable_('Shifts'));
   if (isNew) appendObjects_('Days', [day]); else updateObject_('Days', day);
@@ -206,7 +234,8 @@ function apiSaveDays(list) {
   requireUser_();
   list = list || [];
   if (!list.length) return 0;
-  var days = readTable_('Days'), shifts = readTable_('Shifts');
+  var dates = list.map(function (x) { return String(x.key).split('|')[1] || ''; }).sort();
+  var days = readDays_(dates[0], dates[dates.length - 1]), shifts = readTable_('Shifts');
   var byKey = {};
   days.forEach(function (d) { byKey[d.key] = d; });
   var updates = [], adds = [];
@@ -270,8 +299,9 @@ function applyDayForm_(day, key, form, shiftRows) {
 /** Undo HR changes of one day: back to the scanner values. A row with nothing left is removed. */
 function apiResetDay(key) {
   requireUser_();
-  assertOpenDate_(String(key).split('|')[1] || '');
-  var day = readTable_('Days').filter(function (d) { return d.key === key; })[0];
+  var date = String(key).split('|')[1] || '';
+  assertOpenDate_(date);
+  var day = readDays_(date, date).filter(function (d) { return d.key === key; })[0];
   if (!day) return true;
   ['fix_in', 'fix_out', 'fix_leave', 'fix_day_off', 'manual_ot_min', 'note'].forEach(function (k) { day[k] = ''; });
   if (!day.import_id && !day.scan_in && !day.scan_out && !day.plan_shift) deleteRow_('Days', day._row);
@@ -290,8 +320,8 @@ function apiSchedule(from, to, companyCode) {
   var ids = {};
   staff.forEach(function (s) { ids[s.id] = true; });
   var cells = {};
-  readTable_('Days').forEach(function (d) {
-    if (!ids[d.staff_id] || d.date < from || d.date > to) return;
+  readDays_(from, to).forEach(function (d) {
+    if (!ids[d.staff_id]) return;
     var e = effectiveDay(d);
     cells[d.key] = { plan: d.plan_shift || '', scanShift: d.shift_in ? d.shift_in + '-' + d.shift_out : '', scanOff: flag(d.day_off),
       hasScan: e.inMin != null || e.outMin != null, leave: e.leave };
@@ -378,7 +408,7 @@ function apiSaveStaff(obj) {
 
 function apiPayroll(staffId, period) {
   requireUser_();
-  var ctx = loadContext_();
+  var ctx = loadContext_({ period: period });
   var s = ctx.staffById[staffId];
   return {
     staff: s, sm: stripDays_(summaryFor_(s, period, ctx)),
@@ -412,7 +442,7 @@ function apiCreateSlip(staffId, period) {
 function apiCreateAllSlips(period) {
   requireUser_();
   assertOpenPeriod_(period);
-  var ctx = loadContext_();
+  var ctx = loadContext_({ period: period });
   var ok = 0, skipped = [];
   ctx.staff.filter(function (s) { return s.active !== '0'; }).forEach(function (s) {
     var sm = summaryFor_(s, period, ctx);
@@ -555,7 +585,7 @@ function leaveBalance(staffRows, daysByStaff, kinds, adjusts, year) {
 
 function apiLeaveBalance(year) {
   requireUser_();
-  var ctx = loadContext_();
+  var ctx = loadContext_({ year: year });
   var adjusts = readTable_('LeaveAdjust');
   var active = ctx.staff.filter(function (s) { return s.active !== '0'; });
   var names = {};

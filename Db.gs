@@ -178,21 +178,85 @@ function sheet_(name) {
   return sh;
 }
 
+// Small tables read on almost every call. Kept in CacheService for CACHE_TTL seconds and dropped on every write
+// through this script (and by onEdit for edits typed in the sheet). Edits that onEdit cannot see (deleting rows
+// by hand) show up after CACHE_TTL at the latest.
+var CACHED_TABLES = ['Config', 'ArrivalRules', 'LeaveKinds', 'Companies', 'SalaryLevels', 'Shifts', 'Holidays', 'Staff', 'PeriodLocks', 'Users'];
+var CACHE_TTL = 300;
+
+function tableCacheKey_(name) { return 'tbl_' + name + '_' + TABLES[name].length; }
+
+function dropTableCache_(name) {
+  if (CACHED_TABLES.indexOf(name) < 0) return;
+  try { CacheService.getScriptCache().remove(tableCacheKey_(name)); } catch (e) { /* cache is only a speed-up */ }
+}
+
+/** Simple trigger: a value typed in a cached tab clears that tab's cache. */
+function onEdit(e) {
+  try { dropTableCache_(e.range.getSheet().getName()); } catch (err) { /* ignore */ }
+}
+
 /** All rows as objects. Each object also has _row (sheet row number). */
 function readTable_(name) {
-  var sh = sheet_(name);
   var cols = TABLES[name];
-  var n = sh.getLastRow() - 1;
-  if (n < 1) return [];
-  var vals = sh.getRange(2, 1, n, cols.length).getDisplayValues();
+  var cached = CACHED_TABLES.indexOf(name) >= 0;
+  var vals = null;
+  if (cached) {
+    try { var hit = CacheService.getScriptCache().get(tableCacheKey_(name)); if (hit) vals = JSON.parse(hit); } catch (e) { vals = null; }
+  }
+  if (!vals) {
+    var sh = sheet_(name);
+    var n = sh.getLastRow() - 1;
+    vals = n < 1 ? [] : sh.getRange(2, 1, n, cols.length).getDisplayValues();
+    if (cached) {
+      try { CacheService.getScriptCache().put(tableCacheKey_(name), JSON.stringify(vals), CACHE_TTL); } catch (e) { /* over 100 KB: not cached */ }
+    }
+  }
+  return rowsToObjects_(cols, vals, 2);
+}
+
+function rowsToObjects_(cols, vals, firstRow) {
   var out = [];
   for (var i = 0; i < vals.length; i++) {
     if (vals[i].join('') === '') continue;
-    var o = { _row: i + 2 };
+    var o = { _row: i + firstRow };
     for (var c = 0; c < cols.length; c++) o[cols[c]] = vals[i][c];
     out.push(o);
   }
   return out;
+}
+
+/**
+ * Days rows with from <= date <= to (ISO). Reads the date column, then only the block of rows from the first to
+ * the last matching row. Days is kept sorted by date by the importers, so the block is small.
+ */
+function readDays_(from, to) {
+  var sh = sheet_('Days');
+  var cols = TABLES.Days;
+  var n = sh.getLastRow() - 1;
+  if (n < 1) return [];
+  var dates = sh.getRange(2, cols.indexOf('date') + 1, n, 1).getDisplayValues();
+  var lo = -1, hi = -1;
+  for (var i = 0; i < n; i++) {
+    var d = dates[i][0];
+    if (d >= from && d <= to) { if (lo < 0) lo = i; hi = i; }
+  }
+  if (lo < 0) return [];
+  var vals = sh.getRange(2 + lo, 1, hi - lo + 1, cols.length).getDisplayValues();
+  return rowsToObjects_(cols, vals, 2 + lo).filter(function (o) { return o.date >= from && o.date <= to; });
+}
+
+/** Every date in Days and the latest date with a clock-in, from two columns only. */
+function daysDates_() {
+  var sh = sheet_('Days');
+  var cols = TABLES.Days;
+  var n = sh.getLastRow() - 1;
+  if (n < 1) return { dates: [], latestScan: '' };
+  var dates = sh.getRange(2, cols.indexOf('date') + 1, n, 1).getDisplayValues();
+  var scans = sh.getRange(2, cols.indexOf('scan_in') + 1, n, 1).getDisplayValues();
+  var latest = '';
+  for (var i = 0; i < n; i++) if (scans[i][0] && dates[i][0] > latest) latest = dates[i][0];
+  return { dates: dates.map(function (r) { return r[0]; }).filter(function (d) { return d; }), latestScan: latest };
 }
 
 function toRow_(name, obj) {
@@ -204,6 +268,7 @@ function toRow_(name, obj) {
 
 function appendRows_(name, rows) {
   if (!rows.length) return;
+  dropTableCache_(name);
   var sh = sheet_(name);
   var start = sh.getLastRow() + 1;
   var cols = TABLES[name].length;
@@ -221,17 +286,20 @@ function appendObjects_(name, objs) {
 
 function updateObject_(name, obj) {
   if (!obj._row) throw new Error('updateObject_ needs _row');
+  dropTableCache_(name);
   var range = sheet_(name).getRange(obj._row, 1, 1, TABLES[name].length);
   range.setNumberFormat('@');
   range.setValues([toRow_(name, obj)]);
 }
 
 function deleteRow_(name, rowNumber) {
+  dropTableCache_(name);
   sheet_(name).deleteRow(rowNumber);
 }
 
 /** Rewrite all data rows of a table at once (used by the importer for Days). */
 function writeAll_(name, objs) {
+  dropTableCache_(name);
   var sh = sheet_(name);
   var cols = TABLES[name].length;
   var old = sh.getLastRow() - 1;

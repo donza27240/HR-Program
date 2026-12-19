@@ -271,7 +271,7 @@ function attendanceHtml_(staff, company, sm, period, docNo) {
  */
 function apiAttendanceSheet(period, companyCode, staffId) {
   requireUser_();
-  var ctx = loadContext_();
+  var ctx = loadContext_({ period: period });
   var list = ctx.staff.filter(function (s) {
     if (staffId) return s.id === String(staffId);
     return s.active !== '0' && (!companyCode || s.company_code === companyCode);

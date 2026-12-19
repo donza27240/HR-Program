@@ -266,7 +266,7 @@ function roundCosts_(costs) {
 
 function apiDashboard(period) {
   requireUser_();
-  var ctx = loadContext_();
+  var ctx = loadContext_({ period: period });
   var year = period.substr(0, 4);
   var active = ctx.staff.filter(function (s) { return s.active !== '0'; });
   var byCompany = {}, totals = { gross: 0, net: 0, sso: 0, otMin: 0, lateCount: 0, leaveDays: 0, noData: 0, ready: 0 };

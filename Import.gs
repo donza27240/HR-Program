@@ -196,7 +196,7 @@ function apiImportFormat(rows, fileName, keyBy) {
 /** Rows for the downloadable format file: every active staff of the company x every date of the period, with the planned shift. */
 function apiFormatTemplate(period, companyCode) {
   requireUser_();
-  var ctx = loadContext_();
+  var ctx = loadContext_({ period: period });
   var r = periodRange(period, num_(ctx.c, 'cycle_start_day', 26));
   var staff = ctx.staff.filter(function (s) {
     return s.active !== '0' && (!companyCode || s.company_code === companyCode) && employedDays_(s, r.start, r.end).days > 0;

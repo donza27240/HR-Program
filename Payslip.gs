@@ -102,7 +102,7 @@ function slipRoot_() {
 
 /** Create (or re-create) the slip of one staff member for one period. Returns the Payslips row. */
 function createSlip_(staffId, period, ctx) {
-  ctx = ctx || loadContext_();
+  ctx = ctx || loadContext_({ period: period });
   var staff = ctx.staffById[staffId];
   assertOpenPeriod_(period);
   var sm = summaryFor_(staff, period, ctx);
