@@ -1,6 +1,7 @@
 # ระบบ HR บน Google Apps Script + Google Sheet (v2)
 
-อัปเดตล่าสุด: 2026-12-15
+อัปเดตล่าสุด: 2026-12-19
+-improve webapp for faster result.
 
 ## ไฟล์
 | ไฟล์ใน Apps Script | หน้าที่ |
