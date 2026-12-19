@@ -26,7 +26,7 @@ var ROLES = { admin: 'ผู้ดูแลระบบ', hr: 'ฝ่ายบ�
 /** Functions a viewer may call. Report functions only without saving a file. */
 var VIEWER_FNS = ['apiInit', 'apiSummary', 'apiDays', 'apiSchedule', 'apiStaff', 'apiPayroll', 'apiSlips', 'apiImportLog',
   'apiLeaveBalance', 'apiSettings', 'apiRequests', 'apiRecruit', 'apiStaffDetail', 'apiDashboard', 'apiLoans',
-  'apiSsoReport', 'apiPnd1Report', 'apiBankFile', 'apiFormatTemplate'];
+  'apiSsoReport', 'apiPnd1Report', 'apiBankFile', 'apiFormatTemplate', 'apiCalendar'];
 var SAVE_ARG = { apiSsoReport: 2, apiPnd1Report: 2, apiBankFile: 3 };
 var NOT_CALLABLE = ['apiCall', 'apiLoginRequest', 'apiLoginVerify', 'apiLoginHandoff', 'apiLogout'];
 

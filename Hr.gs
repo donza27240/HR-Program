@@ -325,3 +325,82 @@ function apiDashboard(period) {
     openJobs: readTable_('Jobs').filter(function (j) { return j.status === 'เปิดรับ'; }).length
   };
 }
+
+/* ------------------------------------------------------------------ company calendar */
+
+/** Dates (ISO) of a calendar month 'yyyy-mm'. */
+function monthDates_(month) {
+  if (!/^\d{4}-\d{2}$/.test(String(month))) throw new Error('เดือนไม่ถูกต้อง');
+  var y = +month.substr(0, 4), m = +month.substr(5, 2);
+  var last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  var out = [];
+  for (var d = 1; d <= last; d++) out.push(month + '-' + pad2(d));
+  return out;
+}
+
+/** Holidays and events of a company ('' = every company) on the given dates: {date: {holidays: [], events: []}}. */
+function companyDays_(dates, companyCode) {
+  var out = {};
+  dates.forEach(function (d) { out[d] = { holidays: [], events: [] }; });
+  function forCompany(code) { return !code || !companyCode || code === companyCode; }
+  readTable_('Holidays').forEach(function (h) {
+    if (out[h.date] && forCompany(h.company_code)) out[h.date].holidays.push(h.name || 'วันหยุดนักขัตฤกษ์');
+  });
+  readTable_('Events').forEach(function (e) {
+    if (!forCompany(e.company_code)) return;
+    var end = e.end_date && e.end_date > e.date ? e.end_date : e.date;
+    dates.forEach(function (d) {
+      if (d >= e.date && d <= end) out[d].events.push({ id: e.id, title: e.title, note: e.note, company_code: e.company_code, date: e.date, end_date: e.end_date });
+    });
+  });
+  return out;
+}
+
+/**
+ * HR calendar of one month: holidays, company events, who is on leave, birthdays and who works which shift.
+ * companyCode '' = every company.
+ */
+function apiCalendar(month, companyCode) {
+  requireUser_();
+  var dates = monthDates_(month);
+  var days = companyDays_(dates, companyCode);
+  var staff = readTable_('Staff').filter(function (s) { return s.active !== '0' && (!companyCode || s.company_code === companyCode); });
+  var byId = {};
+  staff.forEach(function (s) { byId[s.id] = s; });
+  dates.forEach(function (d) { days[d].leave = []; days[d].birthdays = []; days[d].shifts = {}; });
+  readDays_(dates[0], dates[dates.length - 1]).forEach(function (row) {
+    var s = byId[row.staff_id];
+    if (!s || !days[row.date]) return;
+    var e = effectiveDay(row);
+    var cell = days[row.date];
+    if (e.leave) cell.leave.push({ name: s.name, leave: e.leave });
+    else if (!e.isOff && e.shiftIn != null) {
+      var label = row.plan_shift && row.plan_shift !== 'OFF' ? row.plan_shift : minToHHMM(e.shiftIn) + '-' + minToHHMM(e.shiftOut);
+      (cell.shifts[label] = cell.shifts[label] || []).push(s.name);
+    }
+  });
+  staff.forEach(function (s) {
+    if (!s.birth_date) return;
+    var d = month + '-' + s.birth_date.substr(8, 2);
+    if (s.birth_date.substr(5, 2) === month.substr(5, 2) && days[d]) days[d].birthdays.push(s.name);
+  });
+  return { month: month, dates: dates, days: days, companies: readTable_('Companies') };
+}
+
+/** Add or edit a company event. ev: {id?, date, end_date, title, company_code, note} */
+function apiSaveEvent(ev) {
+  var me = requireUser_();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ev.date || ''))) throw new Error('วันที่ไม่ถูกต้อง');
+  if (ev.end_date && (!/^\d{4}-\d{2}-\d{2}$/.test(ev.end_date) || ev.end_date < ev.date)) throw new Error('วันสิ้นสุดต้องไม่ก่อนวันเริ่ม');
+  if (!String(ev.title || '').trim()) throw new Error('ต้องมีชื่อกิจกรรม');
+  var id = saveRow_('Events', ev, { created_by: me, created_at: nowText_() });
+  audit_('บันทึกกิจกรรมปฏิทิน', ev.date + ' ' + ev.title);
+  return id;
+}
+
+function apiDeleteEvent(id) {
+  requireUser_();
+  var row = readTable_('Events').filter(function (r) { return r.id === String(id); })[0];
+  if (row) { deleteRow_('Events', row._row); audit_('ลบกิจกรรมปฏิทิน', row.date + ' ' + row.title); }
+  return true;
+}

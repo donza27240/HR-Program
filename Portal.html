@@ -11,6 +11,13 @@
     --text: #1b2230; --text2: #4d5868; --muted: #8590a0; --accent: #1f3a5f; --accent-soft: #e8eef6;
     --good: #2f7a4f; --good-soft: #e7f3ec; --bad: #b4372f; --bad-soft: #fbecea; --mono: "IBM Plex Mono", ui-monospace, monospace; }
   * { box-sizing: border-box; }
+  .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-top: 8px; }
+  .cal > div { background: var(--surface); min-height: 64px; padding: 4px; font-size: 11px; overflow: hidden; }
+  .cal > div.h { min-height: 0; background: var(--sunk); color: var(--text2); text-align: center; }
+  .cal > div.x { background: var(--sunk); }
+  .cal .d { font-family: var(--mono); color: var(--text2); } .cal .d.today { color: #fff; background: var(--accent); border-radius: 4px; padding: 0 3px; }
+  .cal .e { display: block; margin-top: 2px; padding: 0 3px; border-radius: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cal .e.hol { background: var(--bad-soft); color: var(--bad); } .cal .e.ev { background: var(--accent-soft); color: var(--accent); } .cal .e.lv { background: #fdf6e7; }
   body { font-family: "IBM Plex Sans Thai", "Leelawadee UI", Tahoma, sans-serif; font-size: 15px; line-height: 1.5; margin: 0; background: var(--bg); color: var(--text); }
   header { background: var(--surface); border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 2; }
   header::before { content: "HR"; width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: #fff; display: grid; place-items: center; font: 500 12px var(--mono); }
@@ -97,7 +104,7 @@ function logout() { call('essLogout', TOKEN); TOKEN = ''; sessionStorage.removeI
 function load() {
   return call('essHome', TOKEN).then(function (h) {
     H = h; $('out').style.display = 'inline-block';
-    var pages = [['home', 'หน้าแรก'], ['time', 'เวลาทำงาน'], ['leave', 'ลางาน'], ['welfare', 'สวัสดิการ'], ['slips', 'สลิปเงินเดือน']];
+    var pages = [['home', 'หน้าแรก'], ['time', 'เวลาทำงาน'], ['cal', 'ปฏิทิน'], ['leave', 'ลางาน'], ['welfare', 'สวัสดิการ'], ['slips', 'สลิปเงินเดือน']];
     $('nav').innerHTML = '<nav>' + pages.map(function (p) { return '<a data-p="' + p[0] + '" onclick="show(\'' + p[0] + '\')">' + p[1] + '</a>'; }).join('') + '</nav>';
     show(PAGE);
   });
@@ -117,7 +124,33 @@ function reqTable(type) {
       '<td>' + (r.status === 'รออนุมัติ' ? '<button onclick="cancelReq(' + r.id + ')">ยกเลิก</button>' : '') + '</td></tr>';
   }).join('') + '</table>';
 }
+var CAL_MONTH = '', TH_MON = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+function todayIso() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+function addMonth(month, n) { var y = +month.substr(0, 4), m = +month.substr(5, 2) - 1 + n; y += Math.floor(m / 12); m = ((m % 12) + 12) % 12; return y + '-' + ('0' + (m + 1)).slice(-2); }
+/** Company holidays and events, and my own leave, for one month. */
+function loadCal(n) {
+  CAL_MONTH = addMonth(CAL_MONTH || todayIso().substr(0, 7), n || 0);
+  call('essCalendar', TOKEN, CAL_MONTH).then(function (r) {
+    var m = r.month, lead = (new Date(+m.substr(0, 4), +m.substr(5, 2) - 1, 1).getDay() + 6) % 7, today = todayIso(), list = [];
+    var h = '<p><button onclick="loadCal(-1)">&lsaquo;</button> <b>' + TH_MON[+m.substr(5, 2) - 1] + ' ' + (+m.substr(0, 4) + 543) + '</b> <button onclick="loadCal(1)">&rsaquo;</button></p>' +
+      '<div class="cal">' + ['จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส', 'อา'].map(function (x) { return '<div class="h">' + x + '</div>'; }).join('');
+    for (var i = 0; i < lead; i++) h += '<div class="x"></div>';
+    r.dates.forEach(function (d) {
+      var c = r.days[d], cell = '';
+      c.holidays.forEach(function (x) { cell += '<span class="e hol">' + esc(x) + '</span>'; list.push(dmy(d) + ' ' + esc(x)); });
+      c.events.forEach(function (x) { cell += '<span class="e ev">' + esc(x.title) + '</span>'; list.push(dmy(d) + ' ' + esc(x.title) + (x.note ? ' <span class="muted">' + esc(x.note) + '</span>' : '')); });
+      c.leave.forEach(function (x) { cell += '<span class="e lv">' + esc(x.leave) + '</span>'; list.push(dmy(d) + ' ลา: ' + esc(x.leave)); });
+      h += '<div><span class="d' + (d === today ? ' today' : '') + '">' + (+d.substr(8)) + '</span>' + cell + '</div>';
+    });
+    h += '</div>' + (list.length ? '<p>' + list.join('<br>') + '</p>' : '<p class="muted">เดือนนี้ไม่มีวันหยุด กิจกรรม หรือวันลา</p>');
+    if ($('calbox')) $('calbox').innerHTML = h;
+  });
+}
 var VIEW = {
+  cal: function () {
+    setTimeout(function () { loadCal(0); }, 0);
+    return '<div class="card"><b>ปฏิทินบริษัท</b> <span class="muted">วันหยุด กิจกรรมบริษัท และวันลาของคุณ</span><div id="calbox">กำลังโหลด...</div></div>';
+  },
   home: function () {
     var p = H.profile, a = H.attendance;
     return '<div class="card"><h3>' + esc(p.name) + '</h3>' + esc(p.code) + ' | ' + esc(p.position) + ' | ' + esc(p.company) + '</div>' +

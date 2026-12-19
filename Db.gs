@@ -45,6 +45,8 @@ var TABLES = {
   Onboarding: ['id', 'staff_id', 'item', 'done', 'done_at', 'by'],
   Reviews: ['id', 'staff_id', 'round', 'kpi_json', 'score', 'grade', 'reviewer', 'comment', 'created_at'],
   Trainings: ['id', 'staff_id', 'course', 'date', 'hours', 'cost', 'result', 'note'],
+  // Company calendar events added by HR. company_code blank = every company. end_date blank = one day.
+  Events: ['id', 'date', 'end_date', 'title', 'company_code', 'note', 'created_by', 'created_at'],
   Audit: ['at', 'user', 'action', 'detail']
 };
 

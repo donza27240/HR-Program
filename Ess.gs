@@ -151,3 +151,17 @@ function essCancelRequest(token, id) {
   updateObject_('Requests', r);
   return true;
 }
+
+/** Employee calendar of one month: holidays and events of the employee's company, and the employee's own leave only. */
+function essCalendar(token, month) {
+  var me = essStaff_(token);
+  var dates = monthDates_(month);
+  var days = companyDays_(dates, me.company_code || '');
+  dates.forEach(function (d) { days[d].leave = []; });
+  readDays_(dates[0], dates[dates.length - 1]).forEach(function (row) {
+    if (row.staff_id !== me.id || !days[row.date]) return;
+    var e = effectiveDay(row);
+    if (e.leave) days[row.date].leave.push({ name: me.name, leave: e.leave });
+  });
+  return { month: month, dates: dates, days: days };
+}
