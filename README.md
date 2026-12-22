@@ -1,11 +1,11 @@
 # ระบบ HR บน Google Apps Script + Google Sheet (v2)
 
 อัปเดตล่าสุด: 2026-12-22
--staff page: filters + grouped form, all Thai banks, probation days picker, manager shows emp code; payslip shows ID card no.
--weekly pay (รายวีค): Monday-Sunday rounds paid the next Tuesday, own slips; monthly reports include them.
--daily page: fill many days at once (shift/in/out/leave); every staff picker shows code + name.
--payslip PDF: sharper text (all bold Sarabun), net pay shown as plain large numbers without the colour bar.
--payslip signer: ตั้งค่า > บริษัท ใส่ชื่อผู้มีอำนาจลงนาม + อัปโหลดลายเซ็น (PNG โปร่งใส / JPG, ≤500 KB) ต่อบริษัท แสดงในสลิป (รัน setupHR 1 ครั้งเพื่อเพิ่มคอลัมน์ signer_name, signature_file).
+1. staff page: filters + grouped form, all Thai banks, probation days picker, manager shows emp code; payslip shows ID card no.
+2. weekly pay (รายวีค): Monday-Sunday rounds paid the next Tuesday, own slips; monthly reports include them.
+3. daily page: fill many days at once (shift/in/out/leave); every staff picker shows code + name.
+4. payslip PDF: sharper text (all bold Sarabun), net pay shown as plain large numbers without the colour bar.
+5. payslip signer: ตั้งค่า > บริษัท ใส่ชื่อผู้มีอำนาจลงนาม + อัปโหลดลายเซ็น (PNG โปร่งใส / JPG, ≤500 KB) ต่อบริษัท แสดงในสลิป (รัน setupHR 1 ครั้งเพื่อเพิ่มคอลัมน์ signer_name, signature_file).
 # UI
 ![slip-idcard](docs/slip-idcard.png)
 ![ui-staff-form](docs/ui-staff-form.png)
@@ -15,10 +15,10 @@
 ![slip-signature](docs/slip-signature.png)
 
 อัปเดตล่าสุด: 2026-12-20
--improve webapp for faster result.
--add company calendar (HR page + employee portal).
--add dark mode (toggle in HR sidebar + portal header, follows device setting until chosen).
--New dashboard: 6-period company cost chart, today card (live data only), new layout.
+1. improve webapp for faster result.
+2. add company calendar (HR page + employee portal).
+3. add dark mode (toggle in HR sidebar + portal header, follows device setting until chosen).
+4. New dashboard: 6-period company cost chart, today card (live data only), new layout.
 # UI
 ![New-ui-dash-dark](docs/New-ui-dash-dark.png)
 ![ui-dark-days](docs/ui-dark-days.png)
