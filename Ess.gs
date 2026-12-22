@@ -94,7 +94,7 @@ function essHome(token) {
   var me = essStaff_(token);
   var ctx = loadContext_();
   var year = ctx.today.substr(0, 4);
-  var period = periodOf(ctx.today, num_(ctx.c, 'cycle_start_day', 26));
+  var period = periodOfStaff(ctx.today, me, num_(ctx.c, 'cycle_start_day', 26));
   var sm = summaryFor_(me, period, ctx);
   var bal = leaveBalance([me], ctx.daysByStaff, ctx.leaveKinds, readTable_('LeaveAdjust'), year)[0];
   var reqs = readTable_('Requests');

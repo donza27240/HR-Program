@@ -5,8 +5,35 @@
 
 /* ------------------------------------------------------------------ periods */
 
-/** '2026-11' -> {start: '2026-10-26', end: '2026-11-25'}. The label is the pay month. */
+/*
+ * Two kinds of pay period:
+ *   monthly 'yyyy-mm'    = cycle_start_day of the month before to the day before it in this month (label = pay month)
+ *   weekly  'yyyy-mm-dd' = the Monday of a Monday-Sunday week, paid the Tuesday after (staff with pay_type รายวีค)
+ */
+var WEEKLY_PAY = 'รายวีค';
+function isWeekPeriod(period) { return /^\d{4}-\d{2}-\d{2}$/.test(String(period)); }
+function isWeeklyStaff(staff) { return !!staff && staff.pay_type === WEEKLY_PAY; }
+/** Paid by the day: daily and weekly staff. */
+function isDailyPaid(staff) { return staff.pay_type === 'รายวัน' || staff.pay_type === WEEKLY_PAY; }
+/** Monday of the week of a date. */
+function weekOf(iso) {
+  var wd = new Date(iso + 'T00:00:00Z').getUTCDay(); // 0 = Sunday
+  return addDaysIso_(iso, wd === 0 ? -6 : 1 - wd);
+}
+/** Period a date belongs to for this staff member. */
+function periodOfStaff(iso, staff, startDay) { return isWeeklyStaff(staff) ? weekOf(iso) : periodOf(iso, startDay); }
+/** Weekly periods paid in a pay month 'yyyy-mm' (pay day = Monday + 8 days). */
+function weeksPaidIn(month) {
+  var first = weekOf(addDaysIso_(month + '-01', -8)), out = [];
+  for (var w = first; addDaysIso_(w, 8).substr(0, 7) <= month; w = addDaysIso_(w, 7)) {
+    if (addDaysIso_(w, 8).substr(0, 7) === month) out.push(w);
+  }
+  return out;
+}
+
+/** '2026-11' -> {start: '2026-10-26', end: '2026-11-25'}. The label is the pay month. A week -> Monday to Sunday. */
 function periodRange(period, startDay) {
+  if (isWeekPeriod(period)) return { start: period, end: addDaysIso_(period, 6) };
   startDay = startDay || 26;
   var y = +period.substr(0, 4), m = +period.substr(5, 2);
   var start = new Date(Date.UTC(y, m - 2, startDay));
@@ -22,6 +49,7 @@ function periodOf(iso, startDay) {
 }
 
 function payDate(period, setting) {
+  if (isWeekPeriod(period)) return addDaysIso_(period, 8); // Tuesday after the week
   var y = +period.substr(0, 4), m = +period.substr(5, 2);
   var last = new Date(Date.UTC(y, m, 0)).getUTCDate();
   var day = /^\d+$/.test(String(setting || '').trim()) ? Math.min(+setting, last) : last;
@@ -209,15 +237,16 @@ function yearTax_(net) {
  * personal allowance, social security for the year and the staff member's own extra allowances.
  * Tax of the year / 12 for the regular pay, plus the full extra tax caused by this month's irregular pay (OT, bonus...).
  */
-function withholdingTax_(regular, irregular, sso, extraAllowance, c) {
+function withholdingTax_(regular, irregular, sso, extraAllowance, c, perYear) {
+  perYear = perYear || 12; // 52 for weekly pay
   function net(income) {
     var expense = Math.min(income * num_(c, 'tax_expense_rate', 0.5), num_(c, 'tax_expense_max', 100000));
-    return Math.max(0, income - expense - num_(c, 'tax_personal_allowance', 60000) - sso * 12 - extraAllowance);
+    return Math.max(0, income - expense - num_(c, 'tax_personal_allowance', 60000) - sso * perYear - extraAllowance);
   }
-  var yearly = Math.max(0, regular) * 12;
+  var yearly = Math.max(0, regular) * perYear;
   var base = yearTax_(net(yearly));
   var extra = irregular > 0 ? yearTax_(net(yearly + irregular)) - base : 0;
-  return money(base / 12 + extra);
+  return money(base / perYear + extra);
 }
 
 /** Days of wage for severance by years of service (Labour Protection Act s.118). */
@@ -235,7 +264,7 @@ function severanceDays_(serviceDays) {
 function pay_(staff, sm, items, c, opts) {
   var divisor = num_(c, 'day_divisor', 30) || 30, hours = num_(c, 'hours_per_day', 8) || 8;
   var emp = employedDays_(staff, sm.start, sm.end);
-  var monthly = staff.pay_type !== 'รายวัน';
+  var monthly = !isDailyPaid(staff), weekly = isWeeklyStaff(staff);
   var base = +staff.base_salary || 0, rate = +staff.daily_rate || 0;
   var dayRate = monthly ? base / divisor : rate;
   var hourly = dayRate / hours;
@@ -316,10 +345,14 @@ function pay_(staff, sm, items, c, opts) {
   if (flag(staff.sso)) {
     var ssoRate = num_(c, 'sso_rate', 0.05);
     // Base = salary line only (monthly salary, pro-rated for a part month, or daily wages). No OT, holiday pay or other income.
-    var baseSso = Math.min(Math.max(incomes[0][1], 0), num_(c, 'sso_max_base', 17000));
-    sso = Math.min(Math.floor(baseSso * ssoRate + 0.5), num_(c, 'sso_max', 850));
+    // Weekly staff: 5% every week; the base and the amount of all weeks paid in one month stay under the monthly caps
+    // (opts.ssoMonth = totals of the earlier weeks paid in the same month).
+    var done = weekly && opts.ssoMonth ? opts.ssoMonth : { base: 0, sso: 0, employer: 0 };
+    var ssoMax = num_(c, 'sso_max', 850);
+    var baseSso = Math.max(0, Math.min(Math.max(incomes[0][1], 0), num_(c, 'sso_max_base', 17000) - done.base));
+    sso = Math.max(0, Math.min(Math.floor(baseSso * ssoRate + 0.5), ssoMax - done.sso));
     if (sso) deducts.push(['ประกันสังคม ' + (ssoRate * 100) + '%', sso]);
-    ssoEmployer = Math.min(Math.floor(baseSso * num_(c, 'sso_employer_rate', ssoRate) + 0.5), num_(c, 'sso_max', 850));
+    ssoEmployer = Math.max(0, Math.min(Math.floor(baseSso * num_(c, 'sso_employer_rate', ssoRate) + 0.5), ssoMax - done.employer));
   }
   // Provident fund (optional, per staff) and Employee Welfare Fund (by law, opts.ewf decided by the caller).
   // Base = salary line after unpaid leave.
@@ -344,7 +377,8 @@ function pay_(staff, sm, items, c, opts) {
   });
   if (!manualTax && num_(c, 'tax_auto', 1)) {
     // Severance is left out (tax free up to 300 days of wage, max 600,000).
-    tax = withholdingTax_(incomes[0][1] - leaveDeduct - lateDeduct, gross - incomes[0][1] - severance, sso, (+staff.tax_allowance || 0) + pvd * 12, c);
+    var perYear = weekly ? 52 : 12;
+    tax = withholdingTax_(incomes[0][1] - leaveDeduct - lateDeduct, gross - incomes[0][1] - severance, sso, (+staff.tax_allowance || 0) + pvd * perYear, c, perYear);
     if (tax) deducts.push(['ภาษีหัก ณ ที่จ่าย', tax, 'คิดอัตโนมัติจากรายได้ทั้งปีโดยประมาณ']);
   }
   items.forEach(function (a) { if (a.kind === 'deduct') deducts.push([a.label, money(a.amount)]); });
@@ -366,7 +400,7 @@ function pay_(staff, sm, items, c, opts) {
 
   return {
     incomes: incomes, deducts: deducts, gross: gross, leaveDeduct: leaveDeduct, sso: sso, tax: money(tax),
-    ssoBase: sso ? Math.min(Math.max(incomes[0][1], 0), num_(c, 'sso_max_base', 17000)) : 0,
+    ssoBase: sso ? baseSso : 0,
     taxable: money(gross - leaveDeduct - lateDeduct - severance), severance: severance, leaving: !!leaving,
     totalDeduct: totalDeduct, net: money(gross - totalDeduct), dayRate: dayRate, hourly: hourly,
     employedDays: emp.days, problems: problems,

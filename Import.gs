@@ -8,7 +8,7 @@
  * Pure part, unit-tested in Node: merge parsed employees into staff and day rows.
  * @return {{staff: Object[], newStaff: Object[], days: Object[], issues: string[], dayCount: number}}
  */
-/** isLocked(dateIso): optional, true = the date is in a closed pay period and is not changed. */
+/** isLocked(dateIso, staff): optional, true = the date is in a closed pay period and is not changed. */
 function mergeImport(parsed, staffRows, dayRows, leaveNames, companyCode, importId, isLocked) {
   var issues = parsed.issues.map(function (i) { return (i.date ? i.date + ' ' : '') + (i.emp ? i.emp + ': ' : '') + i.msg; });
   var byScan = {}, byName = {};
@@ -38,7 +38,7 @@ function mergeImport(parsed, staffRows, dayRows, leaveNames, companyCode, import
       s._dirty = true;
     }
     e.days.forEach(function (d) {
-      if (isLocked && isLocked(d.dateIso)) { lockedSkip++; return; }
+      if (isLocked && isLocked(d.dateIso, s)) { lockedSkip++; return; }
       var label = e.scanId + ' ' + e.name + ' ' + d.dateIso;
       if (d.leaveType1 && leaveNames.indexOf(d.leaveType1) < 0) issues.push(label + ': ประเภทลา "' + d.leaveType1 + '" ยังไม่มีในระบบ เพิ่มที่หน้า ตั้งค่า');
       if (d.leaveType2) issues.push(label + ': มีลา 2 รายการ (' + d.leaveType1 + ' / ' + d.leaveType2 + ') ระบบใช้รายการแรก');
@@ -123,7 +123,7 @@ function mergeFormatImport(parsed, staffRows, dayRows, leaveNames, shiftRows, ke
     if (!id) { issues.push(r.line + ': ไม่มี' + fieldName); return; }
     var s = byKey[String(id).toUpperCase()];
     if (!s) { missing[id] = r.name || missing[id] || ''; return; }
-    if (isLocked && isLocked(r.dateIso)) { lockedSkip++; return; }
+    if (isLocked && isLocked(r.dateIso, s)) { lockedSkip++; return; }
     var key = s.id + '|' + r.dateIso;
     var label = r.line + ' ' + id + ' ' + s.name + ' ' + r.dateIso;
     if (seen[key]) { issues.push(label + ': วันที่ซ้ำในไฟล์ ใช้แถวแรก (' + seen[key] + ')'); return; }

@@ -8,7 +8,8 @@
  * net pay bar, notes, signatures, PDPA footer. Two-column parts are tables because the Drive PDF converter
  * does not support flexbox or grid.
  */
-function slipHtml(staff, company, sm, docNo, payDay) {
+function slipHtml(staff, company, sm, docNo, payDay, sigUrl) {
+  sigUrl = /^data:image\/(png|jpeg);base64,/.test(sigUrl || '') ? sigUrl : '';
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]; }); }
   function baht(x) { return (+x).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function d(iso) { return iso ? iso.substr(8, 2) + '/' + iso.substr(5, 2) + '/' + iso.substr(0, 4) : ''; }
@@ -24,7 +25,7 @@ function slipHtml(staff, company, sm, docNo, payDay) {
 
   var where = [staff.position, staff.department].filter(String).join(' / ');
   var info = line('รหัส', esc(staff.emp_code || staff.scan_id), '', true) + line('ชื่อ-สกุล', esc(staff.name), '', true) +
-    line('ตำแหน่ง', esc(where || '-'), '', true);
+    line('ตำแหน่ง', esc(where || '-'), '', true) + (staff.id_card ? line('เลขบัตรประชาชน', esc(idCardText_(staff.id_card)), '', true) : '');
   var work = line('วันที่มาทำงาน', sm.scanned + ' วัน');
   if (sm.holidayWork) work += line('ทำงานวันหยุด', sm.holidayWork + ' วัน');
   if (sm.publicHolidayWork) work += line('ทำงานวันนักขัตฤกษ์', sm.publicHolidayWork + ' วัน');
@@ -40,9 +41,11 @@ function slipHtml(staff, company, sm, docNo, payDay) {
 
   // A5 portrait (148 x 210 mm). Sizes in pt so print and PDF match. High contrast: near-black text, solid
   // mid-grey lines, no pale greys, so the slip stays sharp on a phone screen and on a cheap printer.
+  // All text is bold: the Drive PDF converter has Sarabun Bold with Thai glyphs, but draws regular-weight Thai
+  // in a fallback serif font (FreeSerif), which looks blurred and uneven.
   var css =
     '@page{size:148mm 210mm;margin:8mm}' +
-    'body{font-family:"Sarabun","Noto Sans Thai",Tahoma,sans-serif;font-size:9.5pt;line-height:1.4;color:#000;margin:0}' +
+    'body{font-family:"Sarabun","Noto Sans Thai",Tahoma,sans-serif;font-size:9.5pt;font-weight:bold;line-height:1.4;color:#000;margin:0}' +
     'table{border-collapse:collapse;width:100%;font-size:inherit;color:inherit}td{vertical-align:top}' +
     '.co{font-size:13pt;font-weight:bold;color:#0f2744}.subt{font-size:8pt;color:#333}' +
     '.doc{text-align:right;font-size:8pt;color:#333;white-space:nowrap}.doc b{font-size:10pt;color:#000}' +
@@ -52,14 +55,14 @@ function slipHtml(staff, company, sm, docNo, payDay) {
     '.card{width:49%;background:#fff;border:0.75pt solid #7a8696;border-radius:5pt;padding:5pt 7pt}' +
     '.ct{font-size:8pt;color:#0f2744;font-weight:bold;margin-bottom:2pt;border-bottom:0.75pt solid #0f2744;padding-bottom:2pt}' +
     '.ln td{padding:2.5pt 0;border-bottom:0.5pt solid #b5bec9}.ln tr:last-child td{border-bottom:none}' +
-    '.k{color:#000}.k.nw{white-space:nowrap}.v{text-align:right;white-space:nowrap;padding-left:4pt;font-weight:bold}.sub{font-size:7pt;color:#333;font-weight:normal}' +
+    '.k{color:#000}.k.nw{white-space:nowrap}.v{text-align:right;white-space:nowrap;padding-left:4pt;font-weight:bold}.sub{font-size:7pt;color:#333}' +
     '.tot{border-top:1pt solid #000;margin-top:3pt}.tot td{padding:3pt 0 0;font-weight:bold;font-size:9.5pt}' +
-    // The Drive PDF converter drops a background on <table>; the colour sits on each cell (style + bgcolor),
-    // with a border of the same navy so the bar still shows if a background is ever dropped.
-    '.net{margin-top:0;border:1.5pt solid #0f2744}.net td{background-color:#0f2744;color:#ffffff;padding:7pt 10pt;vertical-align:middle;font-weight:bold;font-size:10pt}' +
-    '.net .a{text-align:right;font-size:15pt}' +
+    // Net pay: black on white in a navy frame (no coloured bar: the Drive converter drops backgrounds).
+    '.net{margin-top:0;border:1.5pt solid #0f2744}.net td{color:#000;padding:6pt 10pt;vertical-align:middle;font-size:11pt}' +
+    '.net .a{text-align:right;font-size:16pt}' +
     '.chip{display:inline-block;border:0.75pt solid #2f6b45;color:#1d4d30;border-radius:8pt;padding:1pt 6pt;font-size:7.5pt;margin:5pt 4pt 0 0}' +
-    '.sign td{width:50%;text-align:center;padding:22pt 6pt 0;font-size:8pt}.sign .l{border-top:0.75pt solid #000;padding-top:3pt}' +
+    '.sign td{width:50%;text-align:center;padding:22pt 6pt 0;font-size:8pt;vertical-align:bottom}.sign .l{border-top:0.75pt solid #000;padding-top:3pt}' +
+    '.sign .im{padding-top:4pt}.sign img{height:32pt;max-width:150pt}' +
     '.pdpa{border:0.75pt solid #7a8696;border-radius:5pt;padding:4pt 7pt;font-size:7pt;color:#222;margin-top:8pt}';
 
   return '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' + css + '</style></head><body>' +
@@ -72,13 +75,31 @@ function slipHtml(staff, company, sm, docNo, payDay) {
     '<table class="grid"><tr>' + card('ข้อมูลพนักงาน', info) + '<td class="gap">&nbsp;</td>' + card('สรุปการทำงานในรอบ', work) + '</tr>' +
     '<tr>' + card('รายได้', money(sm.incomes), ['รวมรายได้', baht(sm.gross)]) + '<td class="gap">&nbsp;</td>' +
     card('รายการหัก', sm.deducts.length ? money(sm.deducts) : line('ไม่มีรายการหัก', '-'), ['รวมรายการหัก', baht(sm.totalDeduct)]) + '</tr></table>' +
-    '<table class="net" bgcolor="#0f2744"><tr><td bgcolor="#0f2744" style="background-color:#0f2744;color:#ffffff"><font color="#ffffff">เงินได้สุทธิ</font></td>' +
-    '<td class="a" bgcolor="#0f2744" style="background-color:#0f2744;color:#ffffff"><font color="#ffffff">' + baht(sm.net) + ' บาท</font></td></tr></table>' +
+    '<table class="net"><tr><td>เงินได้สุทธิ</td><td class="a">' + baht(sm.net) + ' บาท</td></tr></table>' +
     chips +
-    '<table class="sign"><tr><td><div class="l">ผู้บริหาร (ผู้มีอำนาจลงนาม)</div></td><td><div class="l">พนักงาน (ผู้รับเงิน)</div></td></tr></table>' +
+    '<table class="sign"><tr><td' + (sigUrl ? ' class="im"><img src="' + sigUrl + '">' : '>') +
+    '<div class="l">' + (company && company.signer_name ? '(' + esc(company.signer_name) + ')<br>' : '') + 'ผู้บริหาร (ผู้มีอำนาจลงนาม)</div></td>' +
+    '<td><div class="l">' + (company && company.signer_name ? '(' + esc(staff.name) + ')<br>' : '') + 'พนักงาน (ผู้รับเงิน)</div></td></tr></table>' +
     '<div class="pdpa">ข้อมูลข้างต้นถือเป็นข้อมูลส่วนบุคคล ห้ามเผยแพร่ต่อบุคคลภายในบริษัท ให้ยึดถือตามกฎระเบียบของบริษัทอย่างเคร่งครัด ' +
     'ผู้ใดฝ่าฝืน ไม่ว่าทางตรงหรือทางอ้อม ย่อมมีความผิดร้ายแรงตามโทษของบริษัท</div>' +
     '</body></html>';
+}
+
+var SIGNATURE_MAX_BYTES = 500 * 1024;
+
+function signatureFolder_() {
+  var root = slipRoot_();
+  var it = root.getFoldersByName('ลายเซ็น');
+  return it.hasNext() ? it.next() : root.createFolder('ลายเซ็น');
+}
+
+/** The company's signature as a data URL, '' if none or the file is gone. */
+function signatureDataUrl_(company) {
+  if (!company || !company.signature_file) return '';
+  try {
+    var blob = DriveApp.getFileById(company.signature_file).getBlob();
+    return 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes());
+  } catch (e) { return ''; }
 }
 
 function slipFolder_(period) {
@@ -109,10 +130,13 @@ function createSlip_(staffId, period, ctx) {
   if (sm.status !== 'พร้อม') throw new Error(staff.name + ' ยังออกสลิปไม่ได้: ' + sm.status);
   var slips = readTable_('Payslips');
   var prev = slips.filter(function (s) { return s.period === period && s.staff_id === String(staffId); }).pop();
-  var docNo = prev ? prev.doc_no : 'PS-' + period.substr(2, 2) + period.substr(5, 2) + '-' +
+  // Monthly PS-yymm-0001, weekly PW-yymmdd-0001 (Monday of the week).
+  var docNo = prev ? prev.doc_no : (isWeekPeriod(period) ? 'PW-' + period.substr(2).replace(/-/g, '') : 'PS-' + period.substr(2, 2) + period.substr(5, 2)) + '-' +
     ('000' + (1 + uniqueCount_(slips.filter(function (s) { return s.period === period; }).map(function (s) { return s.staff_id; })))).slice(-4);
   var company = ctx.companies.filter(function (x) { return x.code === staff.company_code; })[0];
-  var html = slipHtml(staff, company, sm, docNo, payDate(period, ctx.c.pay_day));
+  ctx._sig = ctx._sig || {}; // one Drive read per company in a batch
+  if (company && !(company.code in ctx._sig)) ctx._sig[company.code] = signatureDataUrl_(company);
+  var html = slipHtml(staff, company, sm, docNo, payDate(period, ctx.c.pay_day), company ? ctx._sig[company.code] : '');
   var name = docNo + '_' + (staff.emp_code || staff.scan_id || staff.id) + '.pdf';
   var pdf = Utilities.newBlob(html, 'text/html', 'slip.html').getAs('application/pdf').setName(name);
   var file = slipFolder_(period).createFile(pdf);
@@ -153,4 +177,10 @@ function sendSlip_(slip, ctx) {
   slip.sent_at = nowText_();
   updateObject_('Payslips', slip);
   audit_('ส่งสลิปทางอีเมล', slip.doc_no + ' ถึง ' + staff.email);
+}
+
+/** 13-digit Thai ID card number as 1-2345-67890-12-3; anything else as typed. */
+function idCardText_(v) {
+  var d = String(v).replace(/\D/g, '');
+  return d.length === 13 ? d[0] + '-' + d.substr(1, 4) + '-' + d.substr(5, 5) + '-' + d.substr(10, 2) + '-' + d[12] : String(v);
 }

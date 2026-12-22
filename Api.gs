@@ -69,8 +69,12 @@ function loadContext_(opts) {
   if (opts.days === false) dayRows = [];
   else if (opts.period) {
     var pr = periodRange(opts.period, num_(c, 'cycle_start_day', 26));
-    dayRows = readDays_(pr.start, pr.end);
-    range = { from: pr.start, to: pr.end };
+    // Also the weeks paid in the same month: weekly social security adds up over them, and month views include them.
+    var weeks = weeksPaidIn(isWeekPeriod(opts.period) ? payDate(opts.period).substr(0, 7) : opts.period);
+    var from = weeks.length && weeks[0] < pr.start ? weeks[0] : pr.start;
+    var to = !isWeekPeriod(opts.period) && weeks.length && addDaysIso_(weeks[weeks.length - 1], 6) > pr.end ? addDaysIso_(weeks[weeks.length - 1], 6) : pr.end;
+    dayRows = readDays_(from, to);
+    range = { from: from, to: to };
   } else if (opts.from) {
     dayRows = readDays_(opts.from, opts.to);
     range = { from: opts.from, to: opts.to };
@@ -87,7 +91,7 @@ function loadContext_(opts) {
 
 /** Monthly staff with a level take the base salary of that level. */
 function payStaff_(staff, levels) {
-  if (!staff.level || staff.pay_type === 'รายวัน') return staff;
+  if (!staff.level || isDailyPaid(staff)) return staff;
   var s = {};
   for (var k in staff) s[k] = staff[k];
   s.base_salary = levels[staff.level] || '';
@@ -115,9 +119,24 @@ function loanDeducts_(loans, staffId, period) {
 }
 
 function summaryFor_(staff, period, ctx) {
+  // Weekly summaries are kept on ctx: each week reads the earlier weeks of its month.
+  var memo = isWeekPeriod(period) ? (ctx._sm = ctx._sm || {}) : {}, mk = staff.id + '|' + period;
+  if (memo[mk]) return memo[mk];
   staff = payStaff_(staff, ctx.levels);
   var items = ctx.items.filter(function (i) { return i.period === period && i.staff_id === String(staff.id); });
-  var opts = { loans: loanDeducts_(ctx.loans || [], staff.id, period), annualLeft: null, ewf: ewfApplies_(staff.company_code, period, ctx) };
+  var loanPeriod = period, ssoMonth = null;
+  if (isWeekPeriod(period)) {
+    // Weekly pay: loan installments come off the first week paid in each month; social security adds up over the month.
+    var month = payDate(period).substr(0, 7), weeks = weeksPaidIn(month);
+    loanPeriod = weeks[0] === period ? month : null;
+    ssoMonth = { base: 0, sso: 0, employer: 0 };
+    weeks.filter(function (w) { return w < period; }).forEach(function (w) {
+      var p = summaryFor_(staff, w, ctx);
+      ssoMonth.base += p.ssoBase; ssoMonth.sso += p.sso; ssoMonth.employer += p.ssoEmployer;
+    });
+  }
+  var opts = { loans: loanPeriod ? loanDeducts_(ctx.loans || [], staff.id, loanPeriod) : [], annualLeft: null,
+    ewf: ewfApplies_(staff.company_code, period, ctx), ssoMonth: ssoMonth };
   if (staff.end_date) {
     var annual = ctx.c.annual_leave_name || 'ลาพักร้อน';
     var kinds = ctx.leaveKinds.filter(function (k) { return k.name === annual; });
@@ -127,7 +146,20 @@ function summaryFor_(staff, period, ctx) {
       opts.annualLeft = Math.max(0, lb.left[annual] || 0);
     }
   }
-  return summarize(staff, period, ctx.daysByStaff[staff.id] || [], items, ctx.c, ctx.rules, ctx.leaveKinds, ctx.today, ctx.holidays, opts);
+  return (memo[mk] = summarize(staff, period, ctx.daysByStaff[staff.id] || [], items, ctx.c, ctx.rules, ctx.leaveKinds, ctx.today, ctx.holidays, opts));
+}
+
+/** Weekly staff belong to weekly periods only, everyone else to monthly periods only. */
+function inPeriodKind_(staff, period) { return isWeekPeriod(period) === isWeeklyStaff(staff); }
+
+/**
+ * Summaries that make up one period for one staff member (company cost views):
+ * a monthly period also counts weekly staff, by the weeks paid in that month.
+ */
+function staffSummaries_(staff, period, ctx) {
+  if (inPeriodKind_(staff, period)) return [summaryFor_(staff, period, ctx)];
+  if (isWeekPeriod(period)) return [];
+  return weeksPaidIn(period).map(function (w) { return summaryFor_(staff, w, ctx); });
 }
 
 /** Staff of a company employed on any day of the period. Cached on ctx. */
@@ -171,6 +203,15 @@ function periodsFrom_(ctx, dates) {
   return Object.keys(set).sort().reverse();
 }
 
+/** Weekly periods (Mondays) of the dates and of today; empty when nobody is paid weekly. */
+function weeksFrom_(ctx, dates) {
+  if (!ctx.staff.some(isWeeklyStaff)) return [];
+  var set = {};
+  set[weekOf(ctx.today)] = true;
+  dates.forEach(function (d) { set[weekOf(d)] = true; });
+  return Object.keys(set).sort().reverse();
+}
+
 function stripDays_(sm) {
   var o = {};
   for (var k in sm) if (k !== 'days') o[k] = sm[k];
@@ -186,7 +227,7 @@ function apiInit() {
   var periods = periodsFrom_(ctx, dd.dates);
   var latest = dd.latestScan;
   return {
-    periods: periods,
+    periods: periods, weeks: weeksFrom_(ctx, dd.dates),
     period: latest ? periodOf(latest, num_(ctx.c, 'cycle_start_day', 26)) : periods[0],
     companies: ctx.companies, leaveKinds: ctx.leaveKinds, rules: ctx.rules,
     levels: readTable_('SalaryLevels'),
@@ -200,7 +241,7 @@ function apiInit() {
 function apiSummary(period) {
   requireUser_();
   var ctx = loadContext_({ period: period });
-  return ctx.staff.filter(function (s) { return s.active !== '0'; }).map(function (s) {
+  return ctx.staff.filter(function (s) { return s.active !== '0' && inPeriodKind_(s, period); }).map(function (s) {
     var company = ctx.companies.filter(function (x) { return x.code === s.company_code; })[0];
     return { staff: s, company: company ? company.name : '', sm: stripDays_(summaryFor_(s, period, ctx)) };
   });
@@ -261,7 +302,7 @@ function apiSaveDays(list) {
 function applyDayForm_(day, key, form, shiftRows) {
   var parts = String(key).split('|');
   if (parts.length !== 2 || !/^\d{4}-\d{2}-\d{2}$/.test(parts[1])) throw new Error('วันที่ไม่ถูกต้อง');
-  assertOpenDate_(parts[1]);
+  assertOpenDate_(parts[1], parts[0]);
   if (!day) day = { key: key, staff_id: parts[0], date: parts[1], day_off: '0' };
   function t(v) {
     v = String(v || '').trim();
@@ -303,7 +344,7 @@ function applyDayForm_(day, key, form, shiftRows) {
 function apiResetDay(key) {
   requireUser_();
   var date = String(key).split('|')[1] || '';
-  assertOpenDate_(date);
+  assertOpenDate_(date, String(key).split('|')[0]);
   var day = readDays_(date, date).filter(function (d) { return d.key === key; })[0];
   if (!day) return true;
   ['fix_in', 'fix_out', 'fix_leave', 'fix_day_off', 'manual_ot_min', 'note'].forEach(function (k) { day[k] = ''; });
@@ -343,12 +384,13 @@ function apiSaveSchedule(changes) {
   var days = readTable_('Days');
   var byKey = {};
   days.forEach(function (d) { byKey[d.key] = d; });
-  var add = [], n = 0, isLocked = lockChecker_();
+  var add = [], n = 0, isLocked = lockChecker_(), staffById = {};
+  readTable_('Staff').forEach(function (x) { staffById[x.id] = x; });
   changes.forEach(function (ch) {
     var code = String(ch.code || '');
     if (code && code !== 'OFF' && !shifts[code]) throw new Error('ไม่พบกะ ' + code);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(ch.date || '')) throw new Error('วันที่ไม่ถูกต้อง');
-    if (isLocked(ch.date)) throw new Error('วันที่ ' + ch.date + ' อยู่ในรอบที่ปิดแล้ว');
+    if (isLocked(ch.date, staffById[ch.staff_id])) throw new Error('วันที่ ' + ch.date + ' อยู่ในรอบที่ปิดแล้ว');
     var key = ch.staff_id + '|' + ch.date;
     var d = byKey[key];
     if (!d) {
@@ -447,7 +489,7 @@ function apiCreateAllSlips(period) {
   assertOpenPeriod_(period);
   var ctx = loadContext_({ period: period });
   var ok = 0, skipped = [];
-  ctx.staff.filter(function (s) { return s.active !== '0'; }).forEach(function (s) {
+  ctx.staff.filter(function (s) { return s.active !== '0' && inPeriodKind_(s, period); }).forEach(function (s) {
     var sm = summaryFor_(s, period, ctx);
     if (sm.status !== 'พร้อม') { skipped.push(s.name + ' (' + sm.status + ')'); return; }
     try { createSlip_(s.id, period, ctx); ok++; } catch (e) { skipped.push(s.name + ' (' + e.message + ')'); }
@@ -462,22 +504,23 @@ function lockedMap_() {
   readTable_('PeriodLocks').forEach(function (r) { m[r.period] = r; });
   return m;
 }
-/** Returns fn(dateIso) = true when the date is in a closed period. Reads the locks once. */
+/** Returns fn(dateIso, staff) = true when the date is in a closed period of that staff member (week or month). Reads the locks once. */
 function lockChecker_() {
   var map = lockedMap_(), start = num_(config_(), 'cycle_start_day', 26);
-  return function (iso) { return !!map[periodOf(iso, start)]; };
+  return function (iso, staff) { return !!map[periodOfStaff(iso, staff, start)]; };
 }
 function assertOpenPeriod_(period) {
   if (lockedMap_()[period]) throw new Error('รอบ ' + period + ' ปิดแล้ว แก้ไขไม่ได้ (เปิดรอบได้ที่หน้า สรุปรอบ)');
 }
-function assertOpenDate_(iso) {
-  assertOpenPeriod_(periodOf(iso, num_(config_(), 'cycle_start_day', 26)));
+function assertOpenDate_(iso, staffId) {
+  var staff = staffId ? readTable_('Staff').filter(function (s) { return s.id === String(staffId); })[0] : null;
+  assertOpenPeriod_(periodOfStaff(iso, staff, num_(config_(), 'cycle_start_day', 26)));
 }
 
 /** Close (or reopen) a pay period. Closed = days, pay items, roster and slips of that period cannot change. */
 function apiClosePeriod(period, close) {
   var me = requireUser_();
-  if (!/^\d{4}-\d{2}$/.test(period || '')) throw new Error('รอบไม่ถูกต้อง');
+  if (!/^\d{4}-\d{2}$/.test(period || '') && !isWeekPeriod(period)) throw new Error('รอบไม่ถูกต้อง');
   var row = readTable_('PeriodLocks').filter(function (r) { return r.period === period; })[0];
   if (close && !row) appendObjects_('PeriodLocks', [{ period: period, locked_at: nowText_(), by: me }]);
   if (!close && row) deleteRow_('PeriodLocks', row._row);
@@ -677,8 +720,39 @@ function apiSaveSettings(section, data) {
   } else if (section === 'levels') {
     writeAll_('SalaryLevels', data.filter(function (r) { return r.level; }));
   } else if (section === 'companies') {
-    writeAll_('Companies', data.filter(function (r) { return r.code && r.name; }));
+    // The grid has no signature column: keep each company's uploaded signature file.
+    var sig = {};
+    readTable_('Companies').forEach(function (r) { sig[r.code] = r.signature_file; });
+    writeAll_('Companies', data.filter(function (r) { return r.code && r.name; })
+      .map(function (r) { r.signature_file = sig[r.code] || ''; return r; }));
   } else throw new Error('unknown section');
   audit_('แก้ตั้งค่า', section);
   return true;
+}
+
+/** Upload (dataUrl = 'data:image/png;base64,...') or remove (dataUrl empty) the signature printed on a company's slips. */
+function apiSaveSignature(code, dataUrl) {
+  requireUser_();
+  var co = readTable_('Companies').filter(function (r) { return r.code === String(code); })[0];
+  if (!co) throw new Error('ไม่พบบริษัทรหัส ' + code);
+  var id = '';
+  if (dataUrl) {
+    var m = String(dataUrl).match(/^data:(image\/(?:png|jpeg));base64,(.+)$/);
+    if (!m) throw new Error('ใช้ไฟล์ PNG หรือ JPG เท่านั้น');
+    var bytes = Utilities.base64Decode(m[2]);
+    if (bytes.length > SIGNATURE_MAX_BYTES) throw new Error('ไฟล์ใหญ่เกิน 500 KB');
+    id = signatureFolder_().createFile(Utilities.newBlob(bytes, m[1], 'signature_' + co.code + (m[1] === 'image/png' ? '.png' : '.jpg'))).getId();
+  }
+  if (co.signature_file) try { DriveApp.getFileById(co.signature_file).setTrashed(true); } catch (e) { /* already gone */ }
+  co.signature_file = id;
+  updateObject_('Companies', co);
+  audit_(id ? 'อัปโหลดลายเซ็น' : 'ลบลายเซ็น', co.code + ' ' + co.name);
+  return true;
+}
+
+/** Signature image of a company as a data URL for the settings preview. */
+function apiSignature(code) {
+  requireUser_();
+  var co = readTable_('Companies').filter(function (r) { return r.code === String(code); })[0];
+  return co ? signatureDataUrl_(co) : '';
 }

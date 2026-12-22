@@ -12,7 +12,7 @@ var TABLES = {
   Config: ['key', 'value', 'label'],
   ArrivalRules: ['from_min', 'label', 'group'],
   LeaveKinds: ['name', 'paid', 'quota_days'],
-  Companies: ['code', 'name', 'address', 'tax_id', 'bank_code', 'bank_account'],
+  Companies: ['code', 'name', 'address', 'tax_id', 'bank_code', 'bank_account', 'signer_name', 'signature_file'],
   Staff: ['id', 'emp_code', 'scan_id', 'name', 'nickname', 'department', 'position', 'company_code', 'pay_type',
     'base_salary', 'daily_rate', 'email', 'sso', 'bank_account', 'start_date', 'end_date', 'active', 'level',
     'id_card', 'birth_date', 'phone', 'address', 'emergency_contact', 'contract_type', 'probation_end', 'manager_id', 'doc_folder_url',
@@ -97,7 +97,14 @@ var DEFAULT_CONFIG = [
 ];
 
 // Banks for the salary transfer file.
-var BANKS = [['KBANK', 'ธนาคารกสิกรไทย'], ['SCB', 'ธนาคารไทยพาณิชย์'], ['BBL', 'ธนาคารกรุงเทพ'], ['TTB', 'ธนาคารทหารไทยธนชาต (ttb)']];
+// Commercial banks registered in Thailand, then state (specialized) banks. Codes are short names, not bank-file formats.
+var BANKS = [['KBANK', 'ธนาคารกสิกรไทย'], ['SCB', 'ธนาคารไทยพาณิชย์'], ['BBL', 'ธนาคารกรุงเทพ'], ['TTB', 'ธนาคารทหารไทยธนชาต (ttb)'],
+  ['KTB', 'ธนาคารกรุงไทย'], ['BAY', 'ธนาคารกรุงศรีอยุธยา'], ['CIMBT', 'ธนาคารซีไอเอ็มบี ไทย'], ['UOBT', 'ธนาคารยูโอบี'],
+  ['KKP', 'ธนาคารเกียรตินาคินภัทร'], ['TISCO', 'ธนาคารทิสโก้'], ['LHB', 'ธนาคารแลนด์ แอนด์ เฮ้าส์'], ['ICBCT', 'ธนาคารไอซีบีซี (ไทย)'],
+  ['TCR', 'ธนาคารไทยเครดิต'], ['SCBT', 'ธนาคารสแตนดาร์ดชาร์เตอร์ด (ไทย)'], ['BOCT', 'ธนาคารแห่งประเทศจีน (ไทย)'], ['ANZT', 'ธนาคารเอเอ็นแซด (ไทย)'],
+  ['SMTBT', 'ธนาคารซูมิโตโม มิตซุย ทรัสต์ (ไทย)'],
+  ['GSB', 'ธนาคารออมสิน'], ['BAAC', 'ธนาคารเพื่อการเกษตรและสหกรณ์การเกษตร (ธ.ก.ส.)'], ['GHB', 'ธนาคารอาคารสงเคราะห์'],
+  ['ISBT', 'ธนาคารอิสลามแห่งประเทศไทย'], ['SMEB', 'ธนาคารพัฒนาวิสาหกิจขนาดกลางและขนาดย่อมแห่งประเทศไทย (SME D Bank)']];
 
 var DEFAULT_RULES = [
   ['-9999', 'มาก่อน 30 นาที', 'ปกติ'], ['-29', 'มาก่อน 10 นาที', 'ปกติ'], ['-9', 'มาก่อน 5 นาที', 'ปกติ'],
@@ -118,9 +125,9 @@ var DEFAULT_SHIFTS = [['A', 'กะเช้า', '05:00', '14:00'], ['B', 'ก�
 var DEFAULT_WELFARE = [['ค่ารักษาพยาบาล', '3000', ''], ['ค่าเล่าเรียนบุตร', '2000', ''], ['ช่วยงานแต่งงาน', '1000', 'ครั้งเดียว'], ['ช่วยงานศพ', '3000', '']];
 
 var DEFAULT_COMPANIES = [
-  ['1', 'บริษัท เจริญทรัพย์โชคไพศาล ปิโตรเลียม จำกัด', '', '', '', ''],
-  ['2', 'บริษัท เจริญทรัพย์โชคไพศาล เบฟเรจ จำกัด', '', '', '', ''],
-  ['3', 'บริษัท เจริญทรัพย์โชคไพศาล รีเทล จำกัด', '', '', '', '']
+  ['1', 'บริษัท เจริญทรัพย์โชคไพศาล ปิโตรเลียม จำกัด', '', '', '', '', '', ''],
+  ['2', 'บริษัท เจริญทรัพย์โชคไพศาล เบฟเรจ จำกัด', '', '', '', '', '', ''],
+  ['3', 'บริษัท เจริญทรัพย์โชคไพศาล รีเทล จำกัด', '', '', '', '', '', '']
 ];
 
 function ss_() {

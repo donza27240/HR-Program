@@ -1,11 +1,24 @@
 # ระบบ HR บน Google Apps Script + Google Sheet (v2)
 
+อัปเดตล่าสุด: 2026-12-22
+-staff page: filters + grouped form, all Thai banks, probation days picker, manager shows emp code; payslip shows ID card no.
+-weekly pay (รายวีค): Monday-Sunday rounds paid the next Tuesday, own slips; monthly reports include them.
+-daily page: fill many days at once (shift/in/out/leave); every staff picker shows code + name.
+-payslip PDF: sharper text (all bold Sarabun), net pay shown as plain large numbers without the colour bar.
+-payslip signer: ตั้งค่า > บริษัท ใส่ชื่อผู้มีอำนาจลงนาม + อัปโหลดลายเซ็น (PNG โปร่งใส / JPG, ≤500 KB) ต่อบริษัท แสดงในสลิป (รัน setupHR 1 ครั้งเพื่อเพิ่มคอลัมน์ signer_name, signature_file).
+# UI
+![slip-idcard](docs/slip-idcard.png)
+![ui-staff-form](docs/ui-staff-form.png)
+![ui-staff-list](docs/ui-staff-list.png)
+![ui-days-fill](docs/ui-days-fill.png)
+![ui-signature](docs/ui-signature.png)
+![slip-signature](docs/slip-signature.png)
+
 อัปเดตล่าสุด: 2026-12-20
 -improve webapp for faster result.
 -add company calendar (HR page + employee portal).
 -add dark mode (toggle in HR sidebar + portal header, follows device setting until chosen).
 -New dashboard: 6-period company cost chart, today card (live data only), new layout.
-
 # UI
 ![New-ui-dash-dark](docs/New-ui-dash-dark.png)
 ![ui-dark-days](docs/ui-dark-days.png)
@@ -13,7 +26,7 @@
 ![portol-Dark](docs/portol-Dark.png)
 ![portal-calendar](docs/portal-calendar.png)
 
-## ไฟล์
+## File
 | ไฟล์ใน Apps Script | หน้าที่ |
 |---|---|
 | `Db.gs` | ชีทที่ใช้เป็นฐานข้อมูล, `setupHR()` สร้างชีท คอลัมน์ และค่าเริ่มต้น |
@@ -120,6 +133,7 @@
 - กะที่จัดมีผลก่อนกะในไฟล์สแกน: ใช้คิดสาย โอที และวันหยุด นำเข้าไฟล์สแกนซ้ำ กะที่จัดไม่หาย
 
 ## เพิ่ม/ลบเวลาเอง
+- กรอกหลายวันพร้อมกัน (หน้าเวลารายวัน): เลือกช่วงวันที่ แล้วใส่กะ/เวลาเข้า/เวลาออก/ลา ช่องที่เว้นว่างไม่เปลี่ยน ค่าเริ่มต้นข้ามวันหยุด/วันลา และไม่ทับช่องที่มีค่าอยู่แล้ว (ติ๊ก "ทับค่าเดิม" ถ้าต้องการ) แล้วกด บันทึกทั้งหมด
 - แก้หลายวันแล้วกด **บันทึกทั้งหมด** ครั้งเดียว (แถวที่แก้แล้วยังไม่บันทึกมีแถบสีฟ้า ออกจากหน้าก่อนบันทึกระบบจะถาม) หรือกด บันทึก ทีละแถว
 - ตารางเลื่อนขึ้นลงได้ในตัว หัวตารางและคอลัมน์วันที่ค้างไว้
 - หน้า เวลารายวัน แสดงทุกวันในรอบ แม้ยังไม่มีไฟล์สแกน พิมพ์เวลาเข้า/ออกเองได้เลย
@@ -130,6 +144,15 @@
 - กรอกที่ ตั้งค่า > วันหยุดนักขัตฤกษ์ (วันที่, ชื่อ, รหัสบริษัท ว่าง = ทุกบริษัท) วันหยุดชดเชยก็กรอกเป็นอีกแถว
 - วันนักขัตฤกษ์ที่ไม่มาทำงาน ไม่ขึ้น "ไม่มีข้อมูล" รายเดือนได้เงินเดือนตามปกติ รายวันได้ค่าแรงวันนั้น (ตั้งค่า pay_daily_public_holiday)
 - มาทำงานวันนักขัตฤกษ์ = ค่าจ้างวันนั้นรวม public_holiday_rate เท่า (ค่าเริ่ม 2): รายเดือนได้เพิ่ม 1 เท่า รายวันได้ 2 เท่า โอทีวันนั้นคิดอัตราโอทีวันหยุด
+
+## พนักงานรายวีค (จ่ายทุกสัปดาห์)
+- ตั้งประเภทการจ้างเป็น "รายวีค" และกรอกค่าแรงรายวัน
+- รอบรายสัปดาห์ = จันทร์ถึงอาทิตย์ จ่ายวันอังคารถัดไป เลือกได้ในช่องรอบเงินเดือน (กลุ่ม "รอบรายสัปดาห์") จะแสดงเมื่อมีพนักงานรายวีคอย่างน้อย 1 คน
+- ค่าแรง = ค่าแรงรายวัน x วันที่มาทำงาน (+ วันลาที่ได้เงิน + วันนักขัตฤกษ์ เหมือนพนักงานรายวัน) OT และวันหยุดใช้กฎเดียวกัน
+- รอบเดือนไม่มีพนักงานรายวีค รอบสัปดาห์มีแค่พนักงานรายวีค ทั้งหน้าสรุป สลิป (เลขที่ PW-yymmdd-0001) ไฟล์โอนเงิน และปิดรอบ
+- ประกันสังคม (เฉพาะคนที่ติ๊ก "หักประกันสังคม"): หัก 5% ทุกสัปดาห์ รวมสัปดาห์ที่จ่ายในเดือนเดียวกันไม่เกิน 850 บาท (ฐานรวมไม่เกิน 17,000)
+- ภาษีคิดจากรายได้ x 52 สัปดาห์ เงินกู้หักในสัปดาห์แรกที่จ่ายของแต่ละเดือน
+- รายงานรายเดือน (สปส. 1-10, ภ.ง.ด.1) และค่าใช้จ่ายบนหน้าภาพรวมของรอบเดือน รวมสลิป/ยอดรายสัปดาห์ที่จ่ายในเดือนนั้น ภ.ง.ด.1 แยกแถวตามวันที่จ่าย
 
 ## ประกันสังคม
 - ลูกจ้าง 5% ของบรรทัดเงินเดือน/ค่าแรงเท่านั้น (ไม่รวมโอที วันหยุด รายได้อื่น) ฐานสูงสุด 17,000 หักสูงสุด 850 บาท (`sso_rate`, `sso_max_base`, `sso_max`)

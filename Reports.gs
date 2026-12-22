@@ -27,13 +27,29 @@ function splitName_(name) {
   return { first: p[0] || '', last: p.slice(1).join(' ') };
 }
 
+/** Slips of a period. A month also takes the weekly slips paid in it (paid = their pay date). */
 function reportRows_(period, companyCode) {
   var staff = {};
   readTable_('Staff').forEach(function (s) { staff[s.id] = s; });
-  return latestSlips_(period).map(function (sl) {
-    var s = staff[sl.staff_id] || {};
-    return { slip: sl, staff: s, company: sl.company_code || s.company_code || '', n: slipNumbers_(sl) };
+  var list = latestSlips_(period).map(function (sl) { return { sl: sl, paid: '' }; });
+  if (!isWeekPeriod(period)) weeksPaidIn(period).forEach(function (w) {
+    latestSlips_(w).forEach(function (sl) { list.push({ sl: sl, paid: payDate(w) }); });
+  });
+  return list.map(function (x) {
+    var sl = x.sl, s = staff[sl.staff_id] || {};
+    return { slip: sl, staff: s, company: sl.company_code || s.company_code || '', n: slipNumbers_(sl), paid: x.paid };
   }).filter(function (r) { return !companyCode || r.company === companyCode; });
+}
+
+/** One row per person: weekly slips of the month added together (social security is reported per month). */
+function perPerson_(rows) {
+  var by = {}, out = [];
+  rows.forEach(function (r) {
+    var k = r.slip.staff_id, t = by[k];
+    if (!t) { by[k] = { slip: r.slip, staff: r.staff, company: r.company, n: { sso: r.n.sso, ssoBase: r.n.ssoBase } }; out.push(by[k]); return; }
+    t.n.sso = money(t.n.sso + r.n.sso); t.n.ssoBase = money(t.n.ssoBase + r.n.ssoBase);
+  });
+  return out;
 }
 
 function saveCsv_(folder, name, header, rows) {
@@ -51,7 +67,7 @@ function companyOf_(code) {
 /** สปส.1-10: employee contribution = employer contribution. */
 function apiSsoReport(period, companyCode, save) {
   requireUser_();
-  var rows = reportRows_(period, companyCode).filter(function (r) { return r.n.sso > 0; }).map(function (r) {
+  var rows = perPerson_(reportRows_(period, companyCode)).filter(function (r) { return r.n.sso > 0; }).map(function (r) {
     var nm = splitName_(r.staff.name || r.slip.name);
     return { id_card: r.staff.id_card || '', first: nm.first, last: nm.last, emp_code: r.staff.emp_code || '', company: r.company,
       wage: r.n.ssoBase, sso: r.n.sso, employer: r.n.sso, problem: /^\d{13}$/.test(String(r.staff.id_card || '').replace(/\D/g, '')) ? '' : 'ไม่มีเลขบัตรประชาชน 13 หลัก' };
@@ -78,7 +94,7 @@ function apiPnd1Report(period, companyCode, save) {
   var rows = reportRows_(period, companyCode).filter(function (r) { return r.n.taxable > 0; }).map(function (r) {
     var nm = splitName_(r.staff.name || r.slip.name);
     return { id_card: r.staff.id_card || '', first: nm.first, last: nm.last, emp_code: r.staff.emp_code || '', company: r.company,
-      paid_date: paid, income: r.n.taxable, tax: r.n.tax };
+      paid_date: r.paid || paid, income: r.n.taxable, tax: r.n.tax };
   });
   var tot = { income: 0, tax: 0 };
   rows.forEach(function (r) { tot.income += r.income; tot.tax += r.tax; });
@@ -98,7 +114,8 @@ function apiPnd1Report(period, companyCode, save) {
 function yearTotals_(year, staffId) {
   var last = {};
   readTable_('Payslips').forEach(function (sl) {
-    if (String(sl.period).substr(0, 4) !== String(year)) return;
+    // Year of payment: a weekly slip counts in the year of its pay day.
+    if ((isWeekPeriod(sl.period) ? payDate(sl.period) : String(sl.period)).substr(0, 4) !== String(year)) return;
     if (staffId && sl.staff_id !== String(staffId)) return;
     last[sl.staff_id + '|' + sl.period] = sl;
   });
@@ -274,7 +291,7 @@ function apiAttendanceSheet(period, companyCode, staffId) {
   var ctx = loadContext_({ period: period });
   var list = ctx.staff.filter(function (s) {
     if (staffId) return s.id === String(staffId);
-    return s.active !== '0' && (!companyCode || s.company_code === companyCode);
+    return s.active !== '0' && (!companyCode || s.company_code === companyCode) && inPeriodKind_(s, period);
   });
   var pages = [], warn = [];
   list.forEach(function (s, i) {

@@ -106,7 +106,8 @@ function apiDecideRequest(id, approve, note, period) {
       if (add.length) appendObjects_('Days', add);
     } else {
       var c = config_();
-      req.period = period || periodOf(todayIso_(), num_(c, 'cycle_start_day', 26));
+      var who = readTable_('Staff').filter(function (x) { return x.id === String(req.staff_id); })[0];
+      req.period = period || periodOfStaff(todayIso_(), who, num_(c, 'cycle_start_day', 26));
       assertOpenPeriod_(req.period);
       var items = readTable_('PayItems');
       appendObjects_('PayItems', [{ id: nextId_(items), period: req.period, staff_id: req.staff_id, kind: 'income',
@@ -288,22 +289,29 @@ function apiDashboard(period) {
     o.staffInPeriod = companyHeadcount_(c.code, period, ctx);
   });
   costs.ALL.ewfApplies = ctx.companies.some(function (c) { return costs[c.code].ewfApplies; });
+  var counted = 0;
   active.forEach(function (s) {
     var comp = (ctx.companies.filter(function (c) { return c.code === s.company_code; })[0] || {}).name || 'ยังไม่ระบุบริษัท';
-    var sm = summaryFor_(s, period, ctx);
+    // A month also counts weekly staff by the weeks paid in it; a week counts weekly staff only.
+    var sms = staffSummaries_(s, period, ctx);
+    if (!sms.length) return;
+    counted++;
+    [costs.ALL, costOf(s.company_code || '', comp)].forEach(function (o) { o.headcount++; });
+    var b = byCompany[comp] = byCompany[comp] || { headcount: 0, gross: 0, net: 0, otMin: 0 };
+    b.headcount++;
+    if (sms.every(function (sm) { return sm.status === 'พร้อม'; })) totals.ready++;
+    sms.forEach(function (sm) {
     [costs.ALL, costOf(s.company_code || '', comp)].forEach(function (o) {
-      o.headcount++;
       o.salaryPay += sm.salaryPay; o.otPay += sm.otPay; o.otherPay += sm.wages - sm.salaryPay - sm.otPay; o.wages += sm.wages;
       o.sso += sm.sso; o.ssoEmployer += sm.ssoEmployer; o.ewf += sm.ewf; o.ewfEmployer += sm.ewfEmployer;
       o.pvd += sm.pvd; o.pvdEmployer += sm.pvdEmployer; o.tax += sm.tax; o.net += sm.net; o.employerCost += sm.employerCost;
       if (sm.ewf) o.ewfStaff++;
       if (sm.pvd) o.pvdStaff++;
     });
-    var b = byCompany[comp] = byCompany[comp] || { headcount: 0, gross: 0, net: 0, otMin: 0 };
-    b.headcount++; b.gross += sm.gross; b.net += sm.net; b.otMin += sm.otMin + sm.manualOtMin + sm.holidayOtMin;
+    b.gross += sm.gross; b.net += sm.net; b.otMin += sm.otMin + sm.manualOtMin + sm.holidayOtMin;
     totals.gross += sm.gross; totals.net += sm.net; totals.sso += sm.sso; totals.otMin += sm.otMin + sm.manualOtMin + sm.holidayOtMin;
     totals.lateCount += sm.lateCount; totals.leaveDays += sm.leavePaid + sm.leaveUnpaid; totals.noData += sm.noData;
-    if (sm.status === 'พร้อม') totals.ready++;
+    });
   });
   var hires = ctx.staff.filter(function (s) { return s.start_date && s.start_date.substr(0, 4) === year; }).length;
   var leavers = ctx.staff.filter(function (s) { return s.end_date && s.end_date.substr(0, 4) === year; }).length;
@@ -317,7 +325,7 @@ function apiDashboard(period) {
   var stages = {};
   readTable_('Candidates').forEach(function (c) { stages[c.stage] = (stages[c.stage] || 0) + 1; });
   return {
-    period: period, headcount: active.length, byCompany: byCompany, totals: totals, costs: roundCosts_(costs),
+    period: period, headcount: counted, byCompany: byCompany, totals: totals, costs: roundCosts_(costs),
     ewf: { start: ctx.c.ewf_start_period, min: num_(ctx.c, 'ewf_min_staff', 10), rate: ctx.c.ewf_rate, employerRate: ctx.c.ewf_employer_rate },
     hires: hires, leavers: leavers, turnoverPct: active.length ? Math.round(leavers / active.length * 1000) / 10 : 0,
     pendingRequests: readTable_('Requests').filter(function (r) { return r.status === 'รออนุมัติ'; }).length,
@@ -358,24 +366,32 @@ function todayStatus_(ctx, active) {
 /** Company cost of the 6 periods up to `period`, per company ('ALL' = every company): [{period, costs: {key: {wages, employerCost, net}}}]. */
 function apiCostTrend(period) {
   requireUser_();
-  if (!/^\d{4}-\d{2}$/.test(String(period))) throw new Error('รอบไม่ถูกต้อง');
+  var week = isWeekPeriod(period);
+  if (!week && !/^\d{4}-\d{2}$/.test(String(period))) throw new Error('รอบไม่ถูกต้อง');
   var periods = [];
   for (var i = 5; i >= 0; i--) {
+    if (week) { periods.push(addDaysIso_(period, -7 * i)); continue; }
     var m = +period.substr(0, 4) * 12 + (+period.substr(5, 2) - 1) - i;
     periods.push(Math.floor(m / 12) + '-' + pad2(m % 12 + 1));
   }
   var startDay = num_(config_(), 'cycle_start_day', 26);
-  var ctx = loadContext_({ from: periodRange(periods[0], startDay).start, to: periodRange(period, startDay).end });
+  // Read days from the first week paid in the first month (weekly social security adds up over a month) to the last day shown.
+  var first = week ? weeksPaidIn(payDate(periods[0]).substr(0, 7))[0] : [periodRange(periods[0], startDay).start].concat(weeksPaidIn(periods[0])).sort()[0];
+  var lastWeeks = week ? [] : weeksPaidIn(period);
+  var to = periodRange(period, startDay).end;
+  if (lastWeeks.length && addDaysIso_(lastWeeks[lastWeeks.length - 1], 6) > to) to = addDaysIso_(lastWeeks[lastWeeks.length - 1], 6);
+  var ctx = loadContext_({ from: first, to: to });
   return periods.map(function (p) {
     var r = periodRange(p, startDay), costs = {};
     ctx.staff.forEach(function (s) {
       // Staff employed during the period: active now, or left on/after its first day.
       if (s.active === '0' && !(s.end_date && s.end_date >= r.start)) return;
       if ((s.start_date && s.start_date > r.end) || (s.end_date && s.end_date < r.start)) return;
-      var sm = summaryFor_(s, p, ctx);
-      ['ALL', s.company_code || ''].forEach(function (k) {
-        var o = costs[k] = costs[k] || { wages: 0, employerCost: 0, net: 0 };
-        o.wages += sm.wages; o.employerCost += sm.employerCost; o.net += sm.net;
+      staffSummaries_(s, p, ctx).forEach(function (sm) {
+        ['ALL', s.company_code || ''].forEach(function (k) {
+          var o = costs[k] = costs[k] || { wages: 0, employerCost: 0, net: 0 };
+          o.wages += sm.wages; o.employerCost += sm.employerCost; o.net += sm.net;
+        });
       });
     });
     for (var k in costs) for (var f in costs[k]) costs[k][f] = money(costs[k][f]);
