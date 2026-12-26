@@ -1,5 +1,10 @@
 # ระบบ HR บน Google Apps Script + Google Sheet (v2)
 
+อัปเดตล่าสุด: 2026-12-26 Version นี้ ก่อนใช้: รัน setupHR 1 ครั้งเพื่อเพิ่มคอลัมน์ใหม่ใน Staff แล้ว deploy แบบ New version
+1. bank transfer: "ทุกธนาคาร (สรุป)" option shows every bank with a bank column and totals per bank (CSV with summary at the end); bank name shown in the list.
+2. staff fixed allowances: ค่าตำแหน่ง (บาท/เดือน), เบี้ยเลี้ยง (บาท/วันที่มาทำงาน), เบี้ยขยัน (บาท/เดือน, rules in ตั้งค่า) per staff.
+3. withholding tax per staff: dropdown อัตโนมัติ / ไม่หัก / 1, 2, 3, 5, 10, 15% of taxable pay (run setupHR once for the new Staff columns).
+
 อัปเดตล่าสุด: 2026-12-22
 1. staff page: filters + grouped form, all Thai banks, probation days picker, manager shows emp code; payslip shows ID card no.
 2. weekly pay (รายวีค): Monday-Sunday rounds paid the next Tuesday, own slips; monthly reports include them.

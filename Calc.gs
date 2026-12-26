@@ -300,9 +300,19 @@ function pay_(staff, sm, items, c, opts) {
       money(sm.holidayOtMin / 60 * hourly * hotRate)]);
     otPay = money((otTotal ? money(otTotal / 60 * hourly * otRate) : 0) + (sm.holidayOtMin ? money(sm.holidayOtMin / 60 * hourly * hotRate) : 0));
   }
-  // Attendance bonus: off when diligence_amount = 0.
-  var dilAmt = num_(c, 'diligence_amount', 0);
-  if (dilAmt && emp.full) {
+  // Fixed allowances of the staff member (Staff tab, baht). Position allowance is monthly: monthly rounds only,
+  // pro-rated by days employed in a part month. Daily allowance = per day worked, every kind of round.
+  var posAmt = +staff.position_allowance || 0, posPay = 0;
+  if (posAmt && !weekly) {
+    posPay = money(emp.full ? posAmt : posAmt / divisor * emp.days);
+    incomes.push([emp.full ? 'ค่าตำแหน่ง' : 'ค่าตำแหน่ง (' + emp.days + ' วัน)', posPay]);
+  }
+  var dayAllow = +staff.daily_allowance || 0;
+  if (dayAllow && sm.scanned) incomes.push(['เบี้ยเลี้ยง (' + sm.scanned + ' วัน x ' + money(dayAllow) + ')', money(dayAllow * sm.scanned)]);
+  // Attendance bonus: the staff member's own amount, else diligence_amount of Config; off when both are 0.
+  // Monthly rounds only; paid when the rules of Config (late count, kinds of leave) are met.
+  var dilAmt = +staff.diligence_bonus || num_(c, 'diligence_amount', 0);
+  if (dilAmt && emp.full && !weekly) {
     var allowed = String(c.diligence_allow_leave || '').split(',').map(function (x) { return x.trim(); });
     var badLeave = Object.keys(sm.leaveByKind).filter(function (k) { return allowed.indexOf(k) < 0; });
     sm.diligenceMiss = [];
@@ -375,10 +385,15 @@ function pay_(staff, sm, items, c, opts) {
   items.forEach(function (a) {
     if (a.kind === 'tax') { tax += +a.amount; deducts.push([a.label || 'ภาษีหัก ณ ที่จ่าย', money(a.amount)]); }
   });
-  if (!manualTax && num_(c, 'tax_auto', 1)) {
+  // Flat rate chosen per staff (wht_rate, %): '' = automatic below, 0 = none.
+  var whtRate = String(staff.wht_rate == null ? '' : staff.wht_rate).trim();
+  if (!manualTax && whtRate !== '' && !isNaN(+whtRate)) {
+    tax = money((gross - leaveDeduct - lateDeduct - severance) * +whtRate / 100);
+    if (tax) deducts.push(['ภาษีหัก ณ ที่จ่าย ' + +whtRate + '%', tax]);
+  } else if (!manualTax && num_(c, 'tax_auto', 1)) {
     // Severance is left out (tax free up to 300 days of wage, max 600,000).
     var perYear = weekly ? 52 : 12;
-    tax = withholdingTax_(incomes[0][1] - leaveDeduct - lateDeduct, gross - incomes[0][1] - severance, sso, (+staff.tax_allowance || 0) + pvd * perYear, c, perYear);
+    tax = withholdingTax_(incomes[0][1] + posPay - leaveDeduct - lateDeduct, gross - incomes[0][1] - posPay - severance, sso, (+staff.tax_allowance || 0) + pvd * perYear, c, perYear);
     if (tax) deducts.push(['ภาษีหัก ณ ที่จ่าย', tax, 'คิดอัตโนมัติจากรายได้ทั้งปีโดยประมาณ']);
   }
   items.forEach(function (a) { if (a.kind === 'deduct') deducts.push([a.label, money(a.amount)]); });

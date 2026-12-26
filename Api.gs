@@ -537,7 +537,10 @@ function apiClosePeriod(period, close) {
  */
 function apiBankFile(period, bankCode, companyCode, save) {
   requireUser_();
-  var bank = BANKS.filter(function (b) { return b[0] === bankCode; })[0];
+  var all = bankCode === 'ALL'; // every bank: summary list (one CSV with a bank column), not a bank upload file
+  var bankName = {};
+  BANKS.forEach(function (b) { bankName[b[0]] = b[1]; });
+  var bank = all ? ['ALL', 'ทุกธนาคาร'] : BANKS.filter(function (b) { return b[0] === bankCode; })[0];
   if (!bank) throw new Error('ไม่พบธนาคาร ' + bankCode);
   var staff = {};
   readTable_('Staff').forEach(function (s) { staff[s.id] = s; });
@@ -546,18 +549,32 @@ function apiBankFile(period, bankCode, companyCode, save) {
     var s = staff[sl.staff_id] || {};
     if (companyCode && s.company_code !== companyCode) return;
     var acc = String(s.bank_account || '').replace(/[^0-9]/g, '');
-    var item = { emp_code: s.emp_code || s.scan_id || '', name: s.name || sl.name, account: acc, bank: s.bank_code || '', amount: +sl.net };
+    var item = { emp_code: s.emp_code || s.scan_id || '', name: s.name || sl.name, account: acc, bank: s.bank_code || '',
+      bankName: bankName[s.bank_code] || s.bank_code || '', amount: +sl.net };
     if (!s.bank_code) problems.push(item.name + ': ยังไม่ได้เลือกธนาคาร');
-    else if (s.bank_code !== bankCode) other.push(item);
+    else if (!all && s.bank_code !== bankCode) other.push(item);
     else if (acc.length < 10) problems.push(item.name + ': เลขบัญชีไม่ครบ 10 หลัก (' + (s.bank_account || '-') + ')');
     else { rows.push(item); total += item.amount; }
   });
-  var res = { bank: bank[1], period: period, locked: !!lockedMap_()[period], rows: rows, other: other, problems: problems, total: money(total) };
+  // Totals per bank, in the order of BANKS.
+  var byBank = BANKS.map(function (b) {
+    var rs = rows.filter(function (r) { return r.bank === b[0]; });
+    return { code: b[0], name: b[1], count: rs.length, total: money(rs.reduce(function (t, r) { return t + r.amount; }, 0)) };
+  }).filter(function (b) { return b.count; });
+  if (all) rows.sort(function (a, b) { return byBank.map(function (x) { return x.code; }).indexOf(a.bank) - byBank.map(function (x) { return x.code; }).indexOf(b.bank); });
+  var res = { bank: bank[1], all: all, period: period, locked: !!lockedMap_()[period], rows: rows, other: other, problems: problems, total: money(total), byBank: byBank };
   if (save) {
     if (!rows.length) throw new Error('ไม่มีรายการโอนเข้า ' + bank[1]);
-    var csv = '﻿' + [['ลำดับ', 'เลขที่บัญชี', 'ชื่อบัญชี', 'จำนวนเงิน', 'รหัสพนักงาน']].concat(rows.map(function (r, i) {
-      return [i + 1, r.account, r.name, r.amount.toFixed(2), r.emp_code];
-    })).map(function (line) {
+    var table = all
+      ? [['ลำดับ', 'ธนาคาร', 'เลขที่บัญชี', 'ชื่อบัญชี', 'จำนวนเงิน', 'รหัสพนักงาน']].concat(rows.map(function (r, i) {
+          return [i + 1, r.bankName, r.account, r.name, r.amount.toFixed(2), r.emp_code];
+        }), [[]], [['', 'สรุปตามธนาคาร', 'จำนวนคน', '', 'ยอดรวม']], byBank.map(function (b) {
+          return ['', b.name, b.count, '', b.total.toFixed(2)];
+        }), [['', 'รวมทั้งหมด', rows.length, '', money(total).toFixed(2)]])
+      : [['ลำดับ', 'เลขที่บัญชี', 'ชื่อบัญชี', 'จำนวนเงิน', 'รหัสพนักงาน']].concat(rows.map(function (r, i) {
+          return [i + 1, r.account, r.name, r.amount.toFixed(2), r.emp_code];
+        }));
+    var csv = '﻿' + table.map(function (line) {
       return line.map(function (v) { v = String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',');
     }).join('\r\n');
     var name = 'โอนเงินเดือน_' + bankCode + (companyCode ? '_' + companyCode : '') + '_' + period + '.csv';

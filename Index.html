@@ -519,7 +519,7 @@ PAGES.slips = function () {
   call('apiSlips', S.period).then(function (rows) {
     var h = '<h2>สลิปเงินเดือน และส่งอีเมล (รอบ ' + esc(periodLabel(S.period)) + ')</h2>' +
       '<p><button onclick="allSlips()">สร้างสลิปทุกคนที่สถานะพร้อม</button> <button onclick="sendSlips()">ส่งอีเมลทุกใบที่ยังไม่ส่ง</button></p>' +
-      '<div class="card"><b>ไฟล์โอนเงินเดือน</b> ธนาคาร <select id="bk">' + S.init.banks.map(function (b) { return '<option value="' + b[0] + '">' + esc(b[1]) + '</option>'; }).join('') + '</select>' +
+      '<div class="card"><b>ไฟล์โอนเงินเดือน</b> ธนาคาร <select id="bk"><option value="ALL">ทุกธนาคาร (สรุป)</option>' + S.init.banks.map(function (b) { return '<option value="' + b[0] + '">' + esc(b[1]) + '</option>'; }).join('') + '</select>' +
       ' บริษัท <select id="bc"><option value="">ทุกบริษัท</option>' + companyOptions('') + '</select>' +
       ' <button onclick="bankFile(false)">ดูรายการ</button> <button onclick="bankFile(true)">สร้างไฟล์ CSV</button><div id="bkout"></div></div>' +
       '<table><tr><th>เลขที่</th><th>ชื่อ-สกุล</th><th class="n">รวมรายได้</th><th class="n">รวมหัก</th><th class="n">สุทธิ</th><th>PDF</th><th>อีเมล</th><th>สถานะ</th><th></th></tr>';
@@ -536,12 +536,16 @@ function bankFile(save) {
   call('apiBankFile', S.period, $('bk').value, $('bc').value, save).then(function (r) {
     var h = (r.locked ? '' : '<p class="warn">รอบนี้ยังไม่ได้ปิด ยอดอาจเปลี่ยนถ้ามีการแก้ไข ควรปิดรอบก่อนส่งไฟล์ให้ธนาคาร</p>') +
       (r.url ? '<p class="ok">สร้างไฟล์แล้ว: <a target="_blank" href="' + esc(r.url) + '">' + esc(r.fileName) + '</a> (เปิดแล้วกด ดาวน์โหลด)</p>' : '') +
-      '<table><tr><th>#</th><th>รหัส</th><th>ชื่อ</th><th>เลขบัญชี</th><th class="n">จำนวนเงิน</th></tr>' +
-      r.rows.map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.emp_code) + '</td><td>' + esc(x.name) + '</td><td>' + esc(x.account) + '</td><td class="n">' + baht(x.amount) + '</td></tr>'; }).join('') +
-      '<tr><th colspan="4">รวม ' + r.rows.length + ' รายการ (' + esc(r.bank) + ')</th><th class="n">' + baht(r.total) + '</th></tr></table>' +
+      '<table><tr><th>#</th><th>รหัส</th><th>ชื่อ</th><th>ธนาคาร</th><th>เลขบัญชี</th><th class="n">จำนวนเงิน</th></tr>' +
+      r.rows.map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.emp_code) + '</td><td>' + esc(x.name) + '</td><td>' + esc(x.bankName) + '</td><td>' + esc(x.account) + '</td><td class="n">' + baht(x.amount) + '</td></tr>'; }).join('') +
+      '<tr><th colspan="5">รวม ' + r.rows.length + ' รายการ (' + esc(r.bank) + ')</th><th class="n">' + baht(r.total) + '</th></tr></table>' +
+      (r.all && r.byBank.length ? '<h3>สรุปตามธนาคาร</h3><table><tr><th>ธนาคาร</th><th class="n">คน</th><th class="n">ยอดโอน</th></tr>' +
+        r.byBank.map(function (b) { return '<tr><td>' + esc(b.name) + '</td><td class="n">' + b.count + '</td><td class="n">' + baht(b.total) + '</td></tr>'; }).join('') +
+        '<tr><th>รวม</th><th class="n">' + r.rows.length + '</th><th class="n">' + baht(r.total) + '</th></tr></table>' : '') +
       (r.other.length ? '<p class="muted">ใช้ธนาคารอื่น ' + r.other.length + ' คน: ' + r.other.map(function (x) { return esc(x.name + ' (' + x.bank + ')'); }).join(', ') + '</p>' : '') +
       (r.problems.length ? '<p class="warn">ต้องแก้ข้อมูลพนักงาน: ' + r.problems.map(esc).join(' | ') + '</p>' : '') +
-      '<p class="muted">คอลัมน์ในไฟล์: ลำดับ, เลขที่บัญชี, ชื่อบัญชี, จำนวนเงิน, รหัสพนักงาน ถ้าระบบธนาคารต้องการรูปแบบอื่น ให้คัดลอกไปวางในไฟล์ต้นแบบของธนาคาร</p>';
+      (r.all ? '<p class="muted">ไฟล์ทุกธนาคารใช้สรุป/ตรวจยอด มีคอลัมน์ธนาคารและสรุปท้ายไฟล์ ไฟล์สำหรับอัปโหลดเข้าธนาคารให้เลือกทีละธนาคาร</p>'
+        : '<p class="muted">คอลัมน์ในไฟล์: ลำดับ, เลขที่บัญชี, ชื่อบัญชี, จำนวนเงิน, รหัสพนักงาน ถ้าระบบธนาคารต้องการรูปแบบอื่น ให้คัดลอกไปวางในไฟล์ต้นแบบของธนาคาร</p>');
     $('bkout').innerHTML = h;
   });
 }
@@ -729,7 +733,8 @@ function closeLoan(id) {
 /* ---------------------------------------------------------------- staff */
 var STAFF_FIELDS = [['emp_code', 'รหัสพนักงาน (เช่น CSCP-3001)'], ['scan_id', 'รหัสในเครื่องสแกน'], ['name', 'ชื่อ-สกุล'], ['nickname', 'ชื่อเล่น'],
   ['department', 'ฝ่าย'], ['position', 'ตำแหน่ง'], ['company_code', 'บริษัท'], ['pay_type', 'ประเภทการจ้าง'], ['level', 'เลเวลเงินเดือน (รายเดือน)'], ['base_salary', 'ฐานเงินเดือน (ใช้เมื่อไม่เลือกเลเวล)'],
-  ['daily_rate', 'ค่าแรงรายวัน (รายวัน / รายวีค)'], ['email', 'อีเมล (ส่งสลิป)'], ['bank_code', 'ธนาคาร (รับเงินเดือน)'], ['bank_account', 'เลขบัญชีธนาคาร'], ['tax_allowance', 'ลดหย่อนภาษีเพิ่มเติม (บาท/ปี) เช่น คู่สมรส บุตร ประกัน'], ['pvd_rate', 'กองทุนสำรองเลี้ยงชีพ: พนักงานสะสม % (ว่าง = ไม่เป็นสมาชิก)'], ['pvd_employer_rate', 'กองทุนสำรองเลี้ยงชีพ: บริษัทสมทบ %'], ['start_date', 'วันเริ่มงาน (ถ้าเข้ากลางรอบ)'],
+  ['daily_rate', 'ค่าแรงรายวัน (รายวัน / รายวีค)'], ['email', 'อีเมล (ส่งสลิป)'], ['bank_code', 'ธนาคาร (รับเงินเดือน)'], ['bank_account', 'เลขบัญชีธนาคาร'], ['tax_allowance', 'ลดหย่อนภาษีเพิ่มเติม (บาท/ปี) เช่น คู่สมรส บุตร ประกัน'], ['pvd_rate', 'กองทุนสำรองเลี้ยงชีพ: พนักงานสะสม % (ว่าง = ไม่เป็นสมาชิก)'], ['pvd_employer_rate', 'กองทุนสำรองเลี้ยงชีพ: บริษัทสมทบ %'], ['wht_rate', 'ภาษีหัก ณ ที่จ่าย'],
+  ['position_allowance', 'ค่าตำแหน่ง (บาท/เดือน)'], ['daily_allowance', 'เบี้ยเลี้ยง (บาท/วันที่มาทำงาน)'], ['diligence_bonus', 'เบี้ยขยัน (บาท/เดือน, ได้เมื่อผ่านเกณฑ์ในตั้งค่า)'], ['start_date', 'วันเริ่มงาน (ถ้าเข้ากลางรอบ)'],
   ['end_date', 'วันสิ้นสุดงาน / สิ้นสุดสัญญา'], ['end_reason', 'เหตุผลการออก (มีผลกับค่าชดเชย)'], ['sso', 'หักประกันสังคม'], ['active', 'ยังทำงานอยู่'],
   ['id_card', 'เลขบัตรประชาชน'], ['birth_date', 'วันเกิด'], ['phone', 'เบอร์โทร'], ['address', 'ที่อยู่'], ['emergency_contact', 'ผู้ติดต่อฉุกเฉิน (ชื่อ / เบอร์)'],
   ['contract_type', 'ประเภทสัญญา'], ['probation_end', 'วันครบทดลองงาน'], ['manager_id', 'หัวหน้างาน'], ['doc_folder_url', 'ลิงก์โฟลเดอร์เอกสาร (Drive)']];
@@ -739,7 +744,9 @@ var STAFF_GROUPS = [
   ['ข้อมูลส่วนตัว', ['emp_code', 'scan_id', 'name', 'nickname', 'id_card', 'birth_date', 'phone', 'email', 'emergency_contact', 'address']],
   ['งาน', ['company_code', 'department', 'position', 'manager_id', 'contract_type', 'start_date', 'probation_end', 'end_date', 'end_reason', 'active', 'doc_folder_url']],
   ['เงินเดือน', ['pay_type', 'level', 'base_salary', 'daily_rate', 'sso', 'bank_code', 'bank_account']],
-  ['ภาษีและกองทุน', ['tax_allowance', 'pvd_rate', 'pvd_employer_rate']]];
+  ['สวัสดิการ / เงินเพิ่มประจำ', ['position_allowance', 'daily_allowance', 'diligence_bonus']],
+  ['ภาษีและกองทุน', ['wht_rate', 'tax_allowance', 'pvd_rate', 'pvd_employer_rate']]];
+var WHT_RATES = [['', 'อัตโนมัติ (อัตราก้าวหน้า ประมาณทั้งปี)'], ['0', 'ไม่หัก'], ['1', '1%'], ['2', '2%'], ['3', '3%'], ['5', '5%'], ['10', '10%'], ['15', '15%']];
 var PROBATION_DAYS = [30, 45, 60, 90, 119];
 /** Last day of probation = start date + days - 1 (the start date counts as day 1). The date stays editable. */
 function probationFill() {
@@ -818,6 +825,8 @@ function editStaff(i) {
     else if (k === 'bank_code') input = '<select id="sf_bank_code"><option value="">-</option>' + S.init.banks.map(function (b) {
       return '<option value="' + b[0] + '"' + (b[0] === v ? ' selected' : '') + '>' + esc(b[1]) + '</option>'; }).join('') + '</select>';
     else if (k === 'sso' || k === 'active') input = '<input type="checkbox" id="sf_' + k + '"' + (v !== '0' ? ' checked' : '') + '>';
+    else if (k === 'wht_rate') input = '<select id="sf_wht_rate">' + WHT_RATES.map(function (t) {
+      return '<option value="' + t[0] + '"' + (t[0] === v ? ' selected' : '') + '>' + t[1] + '</option>'; }).join('') + '</select>';
     else if (k === 'probation_end') {
       var pd = s.start_date && v ? Math.round((Date.parse(v) - Date.parse(s.start_date)) / 864e5) + 1 : null;
       input = '<div style="display:flex;gap:8px"><select id="sf_prob_days" onchange="probationFill()" style="width:auto"><option value="">จำนวนวัน</option>' +
@@ -846,7 +855,7 @@ function saveStaff(id) {
     var el = $('sf_' + f[0]);
     o[f[0]] = el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value.trim();
   });
-  ['base_salary', 'daily_rate'].forEach(function (k) { o[k] = o[k].replace(/,/g, ''); });
+  ['base_salary', 'daily_rate', 'position_allowance', 'daily_allowance', 'diligence_bonus'].forEach(function (k) { o[k] = o[k].replace(/,/g, ''); });
   call('apiSaveStaff', o).then(function () { msg('บันทึกแล้ว'); reload().then(PAGES.staff); });
 }
 
