@@ -1,9 +1,8 @@
 # ระบบ HR บน Google Apps Script + Google Sheet (v2)
 
 อัปเดตล่าสุด: 2027-01-01 Version นี้ ก่อนใช้: รัน setupHR 1 ครั้ง (เพิ่มคอลัมน์ link ในชีท Registrations) แล้ว deploy แบบ New version
-1. 50 ทวิ: laid out like the Revenue Department form (13-digit boxes, ภ.ง.ด. boxes, all income rows, tax in Thai words, fund line, payer type, warning, signature, note), 2 pages = copy 1 and copy 2. Contractors go on row 5 (ค่าจ้างทำของ) with ภ.ง.ด.3 ticked.
+1. ปรับรูปแบบ 50 ทวิ
 2. registration link stays on screen and every unused link has a "คัดลอกลิงก์" button in the list (links made before this version cannot be copied again).
-3. fix: the registration page said "ลิงก์ไม่ถูกต้อง" for every link (Register.html printed the token with extra quotes).
 
 อัปเดตล่าสุด: 2026-12-31 Version นี้ ก่อนใช้: deploy แบบ New version (ไม่ต้องรัน setupHR)
 1. slip check: staff with work days per week who worked more days than that, while the round has no day off in the roster or time file, get the problem "เกินโควต้า" and no slip until HR enters the OFF days (so work on days off is paid right).
