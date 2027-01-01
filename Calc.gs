@@ -249,6 +249,98 @@ function withholdingTax_(regular, irregular, sso, extraAllowance, c, perYear) {
   return money(base / perYear + extra);
 }
 
+/**
+ * Diligence (เบี้ยขยัน) of one month: reasons it is not earned. Empty = earned.
+ * Late = any minute after the shift start; absent = a work day without scan or leave; leave = any kind
+ * not ticked "ไม่ตัดเบี้ยขยัน" (LeaveKinds.diligence_ok). Full months only.
+ */
+function diligenceMiss_(sm, emp, leaveOk) {
+  var late = 0, absent = 0, leave = {}, miss = [];
+  sm.days.forEach(function (d) {
+    if (d.hasScan && d.lateMin > 0) late++;
+    if (d.isOff || d.publicHoliday || d.hasScan) return;
+    if (d.leave) { if (!leaveOk[d.leave]) leave[d.leave] = (leave[d.leave] || 0) + 1; }
+    else absent++;
+  });
+  if (!emp.full) miss.push('ทำงานไม่เต็มเดือน');
+  if (late) miss.push('สาย ' + late + ' วัน');
+  if (absent) miss.push('ขาด / ไม่มีเวลา ' + absent + ' วัน');
+  Object.keys(leave).forEach(function (k) { miss.push(k + ' ' + leave[k] + ' วัน'); });
+  return miss;
+}
+
+/**
+ * Worked more days than work_days_week allows while the round has no day off at all (no roster OFF and no
+ * day-off status in the time file): the days off were probably not entered, so pay for work on days off
+ * would be missing. Returns { worked, expected } or null.
+ */
+function overQuota_(staff, sm, emp) {
+  if (!(+staff.work_days_week > 0) || !sm.days.length) return null;
+  if (sm.days.some(function (d) { return d.plan_shift || d.isOff; })) return null;
+  var worked = sm.scanned + sm.holidayWork + sm.publicHolidayWork;
+  var expected = Math.round(emp.days * +staff.work_days_week / 7);
+  return worked > expected ? { worked: worked, expected: expected } : null;
+}
+
+/** True when probation is over by the end of the round (no probation date = over). */
+function probationDone_(staff, end) { return !staff.probation_end || staff.probation_end <= end; }
+
+/**
+ * Pay lines of the person's StaffAllowances for one round.
+ *  month:       monthly rounds, pro-rated by days employed in a part month
+ *  day:         amount x days worked (every kind of round)
+ *  diligence:   monthly rounds; steps amount -> amount2 -> amount3 for months earned in a row (stays at amount3);
+ *               a month not earned pays 0 and the next earned month starts at step 1 again. Paid only after HR
+ *               approves it (BonusLog), so an earned month without a decision is a problem (no slip yet).
+ *  performance: monthly rounds; paid when the company's audit score of the month reaches its pass score,
+ *               unless HR marked it งดจ่าย for this person.
+ * Items with before_probation != '1' pay nothing until probation is over.
+ * A = { list, prevStep: {allowance_id: step}, decision: {allowance_id: BonusLog row}, audit: {score, pass} | null, leaveOk }
+ */
+function allowanceLines_(staff, sm, emp, weekly, divisor, A) {
+  var out = { lines: [], regular: 0, review: [], problems: [], hasDiligence: false };
+  if (!A || !A.list || !A.list.length) return out;
+  var worked = sm.scanned + sm.holidayWork + sm.publicHolidayWork;
+  var probOk = probationDone_(staff, sm.end);
+  A.list.forEach(function (a) {
+    var amt = +String(a.amount || '').replace(/,/g, '') || 0, name = a.name || 'เงินพิเศษ';
+    var probBlock = a.before_probation !== '1' && !probOk;
+    if (a.kind === 'day') {
+      if (amt && worked && !probBlock) out.lines.push([name + ' (' + worked + ' วัน x ' + money(amt) + ')', money(amt * worked)]);
+      return;
+    }
+    if (weekly) return; // the other kinds are monthly
+    if (a.kind === 'month') {
+      if (!amt || probBlock || !emp.days) return;
+      var v = money(emp.full ? amt : amt / divisor * emp.days);
+      out.lines.push([emp.full ? name : name + ' (' + emp.days + ' วัน)', v]);
+      out.regular += v;
+    } else if (a.kind === 'diligence') {
+      out.hasDiligence = true;
+      var steps = [amt, +a.amount2 || amt, +a.amount3 || +a.amount2 || amt];
+      var miss = probBlock ? ['ยังไม่ผ่านทดลองงาน'] : diligenceMiss_(sm, emp, A.leaveOk || {});
+      var prev = (A.prevStep || {})[a.id] || 0;
+      var step = miss.length ? 0 : Math.min(prev + 1, 3);
+      var dec = (A.decision || {})[a.id];
+      var r = { id: a.id, kind: 'diligence', name: name, steps: steps, prevStep: prev, prevAmount: prev ? steps[prev - 1] : 0,
+        miss: miss, step: step, amount: step ? steps[step - 1] : 0, status: dec ? dec.status : (step ? 'รอตรวจ' : 'ไม่ได้'), note: dec ? dec.note : '' };
+      out.review.push(r);
+      if (step && !dec) out.problems.push('รอตรวจ' + name);
+      else if (dec && dec.status === 'อนุมัติ' && (+dec.step !== step || money(+dec.amount) !== money(r.amount))) {
+        r.status = 'ต้องตรวจใหม่';
+        out.problems.push(name + ' ที่อนุมัติไว้ (ขั้น ' + dec.step + ') ไม่ตรงกับข้อมูลตอนนี้ (ขั้น ' + step + ') ให้ตรวจใหม่');
+      }
+      else if (step && dec.status === 'อนุมัติ') out.lines.push([name + ' (ขั้น ' + step + ')', money(r.amount), 'ไม่ขาด ไม่ลา ไม่สาย ' + step + ' เดือนติดกัน']);
+    } else if (a.kind === 'performance') {
+      var dp = (A.decision || {})[a.id], au = A.audit;
+      var why = probBlock ? 'ยังไม่ผ่านทดลองงาน' : !au ? 'ยังไม่ใส่คะแนน audit' : !au.pass ? 'audit ไม่ผ่าน (' + au.score + ')' : dp && dp.status === 'งดจ่าย' ? 'งดจ่าย' : '';
+      out.review.push({ id: a.id, kind: 'performance', name: name, amount: amt, audit: au, why: why, status: why ? (dp ? dp.status : 'ไม่ได้') : 'จ่าย', note: dp ? dp.note : '' });
+      if (!why && amt) out.lines.push([name, money(amt), 'audit ' + au.score + ' คะแนน']);
+    }
+  });
+  return out;
+}
+
 /** Days of wage for severance by years of service (Labour Protection Act s.118). */
 function severanceDays_(serviceDays) {
   var y = serviceDays / 365;
@@ -261,6 +353,10 @@ function severanceDays_(serviceDays) {
   return 400;
 }
 
+/** Contractor (จ้างทำของ, income 40(8), ภ.ง.ด.3): no social security or funds, flat withholding tax. */
+function isContractor(staff) { return staff.worker_type === '40(8)'; }
+var WHT_MIN_PAYMENT = 1000; // no withholding on a payment under 1,000 baht
+
 function pay_(staff, sm, items, c, opts) {
   var divisor = num_(c, 'day_divisor', 30) || 30, hours = num_(c, 'hours_per_day', 8) || 8;
   var emp = employedDays_(staff, sm.start, sm.end);
@@ -268,11 +364,13 @@ function pay_(staff, sm, items, c, opts) {
   var base = +staff.base_salary || 0, rate = +staff.daily_rate || 0;
   var dayRate = monthly ? base / divisor : rate;
   var hourly = dayRate / hours;
-  var incomes = [], deducts = [], otPay = 0;
+  var incomes = [], deducts = [], otPay = 0, problems_ = [];
 
+  var contractor = isContractor(staff);
   if (monthly) {
-    if (emp.full) incomes.push(['เงินเดือน', money(base)]);
-    else incomes.push(['เงินเดือน (' + emp.days + ' วัน)', money(dayRate * emp.days)]);
+    var baseLabel = contractor ? 'ค่าจ้างทำของ' : 'เงินเดือน';
+    if (emp.full) incomes.push([baseLabel, money(base)]);
+    else incomes.push([baseLabel + ' (' + emp.days + ' วัน)', money(dayRate * emp.days)]);
   } else {
     // Daily staff are paid for a public holiday they did not work (Labour Protection Act s.56).
     var paidDays = sm.scanned + sm.leavePaid + (num_(c, 'pay_daily_public_holiday', 1) ? sm.publicHoliday : 0);
@@ -300,18 +398,14 @@ function pay_(staff, sm, items, c, opts) {
       money(sm.holidayOtMin / 60 * hourly * hotRate)]);
     otPay = money((otTotal ? money(otTotal / 60 * hourly * otRate) : 0) + (sm.holidayOtMin ? money(sm.holidayOtMin / 60 * hourly * hotRate) : 0));
   }
-  // Fixed allowances of the staff member (Staff tab, baht). Position allowance is monthly: monthly rounds only,
-  // pro-rated by days employed in a part month. Daily allowance = per day worked, every kind of round.
-  var posAmt = +staff.position_allowance || 0, posPay = 0;
-  if (posAmt && !weekly) {
-    posPay = money(emp.full ? posAmt : posAmt / divisor * emp.days);
-    incomes.push([emp.full ? 'ค่าตำแหน่ง' : 'ค่าตำแหน่ง (' + emp.days + ' วัน)', posPay]);
-  }
-  var dayAllow = +staff.daily_allowance || 0;
-  if (dayAllow && sm.scanned) incomes.push(['เบี้ยเลี้ยง (' + sm.scanned + ' วัน x ' + money(dayAllow) + ')', money(dayAllow * sm.scanned)]);
-  // Attendance bonus: the staff member's own amount, else diligence_amount of Config; off when both are 0.
-  // Monthly rounds only; paid when the rules of Config (late count, kinds of leave) are met.
-  var dilAmt = +staff.diligence_bonus || num_(c, 'diligence_amount', 0);
+  // Extra pay agreed per person (StaffAllowances). Monthly amounts count as regular pay for tax.
+  var al = allowanceLines_(staff, sm, emp, weekly, divisor, opts.allow);
+  al.lines.forEach(function (x) { incomes.push(x); });
+  var posPay = al.regular;
+  sm.allowReview = al.review;
+  // Attendance bonus of Config (diligence_amount, one amount for everybody); off when 0 or when the staff member
+  // has a diligence step item of their own. Monthly rounds only.
+  var dilAmt = al.hasDiligence ? 0 : num_(c, 'diligence_amount', 0);
   if (dilAmt && emp.full && !weekly) {
     var allowed = String(c.diligence_allow_leave || '').split(',').map(function (x) { return x.trim(); });
     var badLeave = Object.keys(sm.leaveByKind).filter(function (k) { return allowed.indexOf(k) < 0; });
@@ -352,7 +446,7 @@ function pay_(staff, sm, items, c, opts) {
   }
 
   var sso = 0, ssoEmployer = 0;
-  if (flag(staff.sso)) {
+  if (flag(staff.sso) && !contractor) {
     var ssoRate = num_(c, 'sso_rate', 0.05);
     // Base = salary line only (monthly salary, pro-rated for a part month, or daily wages). No OT, holiday pay or other income.
     // Weekly staff: 5% every week; the base and the amount of all weeks paid in one month stay under the monthly caps
@@ -368,13 +462,13 @@ function pay_(staff, sm, items, c, opts) {
   // Base = salary line after unpaid leave.
   var fundBase = Math.max(0, incomes[0][1] - leaveDeduct);
   var pvdRate = +staff.pvd_rate || 0, pvd = 0, pvdEmployer = 0;
-  if (pvdRate > 0) {
+  if (pvdRate > 0 && !contractor) {
     pvd = money(fundBase * pvdRate / 100);
     pvdEmployer = money(fundBase * (+staff.pvd_employer_rate || 0) / 100);
     if (pvd) deducts.push(['กองทุนสำรองเลี้ยงชีพ ' + pvdRate + '%', pvd]);
   }
   var ewf = 0, ewfEmployer = 0;
-  if (opts.ewf && !(pvdRate > 0 && num_(c, 'ewf_skip_pvd', 1))) {
+  if (opts.ewf && !contractor && !(pvdRate > 0 && num_(c, 'ewf_skip_pvd', 1))) {
     var ewfMax = num_(c, 'ewf_max_base', 0), ewfBase = ewfMax ? Math.min(fundBase, ewfMax) : fundBase;
     var ewfRate = num_(c, 'ewf_rate', 0.25);
     ewf = money(ewfBase * ewfRate / 100);
@@ -387,9 +481,21 @@ function pay_(staff, sm, items, c, opts) {
   });
   // Flat rate chosen per staff (wht_rate, %): '' = automatic below, 0 = none.
   var whtRate = String(staff.wht_rate == null ? '' : staff.wht_rate).trim();
+  var whtNote = '';
+  if (contractor && !manualTax) {
+    // Contractor: wht_mode 'always' = the rate of the staff record every round; otherwise HR confirms the rate
+    // of each round (opts.wht = WhtDecisions row) before the slip.
+    if (staff.wht_mode !== 'always') {
+      if (opts.wht) whtRate = String(opts.wht.rate);
+      else { problems_.push('รอยืนยันภาษีหัก ณ ที่จ่าย (ผู้รับจ้าง) ที่หน้า สลิป'); whtRate = '0'; }
+    } else if (whtRate === '') whtRate = '3';
+    if (whtRate === '') whtRate = '0';
+    var payment = gross - leaveDeduct - lateDeduct;
+    if (+whtRate > 0 && payment < WHT_MIN_PAYMENT) { whtNote = 'ยอดจ่ายต่ำกว่า ' + WHT_MIN_PAYMENT + ' บาท ไม่หัก'; whtRate = '0'; }
+  }
   if (!manualTax && whtRate !== '' && !isNaN(+whtRate)) {
     tax = money((gross - leaveDeduct - lateDeduct - severance) * +whtRate / 100);
-    if (tax) deducts.push(['ภาษีหัก ณ ที่จ่าย ' + +whtRate + '%', tax]);
+    if (tax) deducts.push(['ภาษีหัก ณ ที่จ่าย ' + +whtRate + '%', tax, contractor ? 'เงินได้ 40(8) ภ.ง.ด.3' : '']);
   } else if (!manualTax && num_(c, 'tax_auto', 1)) {
     // Severance is left out (tax free up to 300 days of wage, max 600,000).
     var perYear = weekly ? 52 : 12;
@@ -400,7 +506,9 @@ function pay_(staff, sm, items, c, opts) {
   (opts.loans || []).forEach(function (l) { deducts.push(l); });
   var totalDeduct = money(deducts.reduce(function (s, x) { return s + x[1]; }, 0));
 
-  var problems = [];
+  var problems = al.problems.concat(problems_);
+  var over = overQuota_(staff, sm, emp);
+  if (over) problems.push('ทำงาน ' + over.worked + ' วัน เกินโควต้า ' + over.expected + ' วัน (' + staff.work_days_week + ' วัน/สัปดาห์) แต่ไม่มีวันหยุดในตารางกะ ให้ใส่กะ OFF ในวันหยุดก่อนออกสลิป');
   if (!sm.days.length) problems.push('รอบนี้อยู่นอกช่วงทำงาน' + (staff.start_date ? ' (เริ่มงาน ' + staff.start_date + ')' : '') +
     (staff.end_date ? ' (ออก ' + staff.end_date + ')' : ''));
   else if (!sm.scanned && !sm.holidayWork) problems.push('ไม่มีเวลาทำงานเลยในรอบนี้');
@@ -418,7 +526,7 @@ function pay_(staff, sm, items, c, opts) {
     ssoBase: sso ? baseSso : 0,
     taxable: money(gross - leaveDeduct - lateDeduct - severance), severance: severance, leaving: !!leaving,
     totalDeduct: totalDeduct, net: money(gross - totalDeduct), dayRate: dayRate, hourly: hourly,
-    employedDays: emp.days, problems: problems,
+    employedDays: emp.days, problems: problems, allowLines: al.lines, contractor: contractor, whtNote: whtNote,
     // Company cost (dashboard). wages = what the company pays as pay (gross less unpaid leave and late deduction).
     salaryPay: money(incomes[0][1] - leaveDeduct), otPay: otPay, wages: money(gross - leaveDeduct - lateDeduct),
     ssoEmployer: ssoEmployer, pvd: pvd, pvdEmployer: pvdEmployer, ewf: ewf, ewfEmployer: ewfEmployer,

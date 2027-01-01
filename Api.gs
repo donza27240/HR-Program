@@ -4,6 +4,11 @@
 
 /** ?app=ess serves the employee portal; anything else serves the HR back office. */
 function doGet(e) {
+  if (e && e.parameter && e.parameter.reg) {
+    var t = HtmlService.createTemplateFromFile('Register');
+    t.token = String(e.parameter.reg).replace(/[^A-Za-z0-9-]/g, '').substr(0, 64);
+    return t.evaluate().setTitle('กรอกข้อมูลพนักงานใหม่').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  }
   var ess = e && e.parameter && e.parameter.app === 'ess';
   return HtmlService.createHtmlOutputFromFile(ess ? 'Portal' : 'Index')
     .setTitle(ess ? 'พอร์ทัลพนักงาน' : 'ระบบ HR')
@@ -85,6 +90,7 @@ function loadContext_(opts) {
     c: c, rules: rules, levels: levels, leaveKinds: readTable_('LeaveKinds'), companies: readTable_('Companies'),
     staff: staff, staffById: staffById, daysByStaff: daysByStaff, items: readTable_('PayItems'), today: todayIso_(),
     holidays: readTable_('Holidays'), loans: readTable_('Loans'), adjusts: readTable_('LeaveAdjust'),
+    allowances: readTable_('StaffAllowances'), bonusLog: readTable_('BonusLog'), audits: readTable_('AuditScores'), whtDecisions: readTable_('WhtDecisions'),
     range: range // null = every Days row was read
   };
 }
@@ -136,7 +142,8 @@ function summaryFor_(staff, period, ctx) {
     });
   }
   var opts = { loans: loanPeriod ? loanDeducts_(ctx.loans || [], staff.id, loanPeriod) : [], annualLeft: null,
-    ewf: ewfApplies_(staff.company_code, period, ctx), ssoMonth: ssoMonth };
+    ewf: ewfApplies_(staff.company_code, period, ctx), ssoMonth: ssoMonth, allow: allowCtx_(staff, period, ctx),
+    wht: (ctx.whtDecisions || []).filter(function (w) { return w.period === period && w.staff_id === String(staff.id); }).pop() || null };
   if (staff.end_date) {
     var annual = ctx.c.annual_leave_name || 'ลาพักร้อน';
     var kinds = ctx.leaveKinds.filter(function (k) { return k.name === annual; });
@@ -147,6 +154,38 @@ function summaryFor_(staff, period, ctx) {
     }
   }
   return (memo[mk] = summarize(staff, period, ctx.daysByStaff[staff.id] || [], items, ctx.c, ctx.rules, ctx.leaveKinds, ctx.today, ctx.holidays, opts));
+}
+
+/** Month before 'yyyy-mm'. */
+function prevMonth_(m) {
+  var y = +m.substr(0, 4), n = +m.substr(5, 2) - 1;
+  if (!n) { y--; n = 12; }
+  return y + '-' + ('0' + n).slice(-2);
+}
+
+/** Last BonusLog row of each allowance of one person in one period. */
+function bonusDecisions_(log, staffId, period) {
+  var out = {};
+  (log || []).forEach(function (b) { if (b.period === period && b.staff_id === String(staffId)) out[b.allowance_id] = b; });
+  return out;
+}
+
+/** Input of allowanceLines_ (Calc.gs) for one person and round. */
+function allowCtx_(staff, period, ctx) {
+  var list = (ctx.allowances || []).filter(function (a) { return a.staff_id === String(staff.id); });
+  if (!list.length) return null;
+  var A = { list: list, prevStep: {}, decision: {}, audit: null, leaveOk: {} };
+  (ctx.leaveKinds || []).forEach(function (k) { if (k.diligence_ok === '1') A.leaveOk[k.name] = true; });
+  if (isWeekPeriod(period)) return A;
+  var prev = bonusDecisions_(ctx.bonusLog, staff.id, prevMonth_(period));
+  Object.keys(prev).forEach(function (id) { if (prev[id].status === 'อนุมัติ') A.prevStep[id] = +prev[id].step || 0; });
+  A.decision = bonusDecisions_(ctx.bonusLog, staff.id, period);
+  var sc = (ctx.audits || []).filter(function (x) { return x.period === period && x.company_code === staff.company_code && x.score !== ''; }).pop();
+  if (sc) {
+    var co = (ctx.companies || []).filter(function (x) { return x.code === staff.company_code; })[0] || {};
+    A.audit = { score: +sc.score, passScore: +co.audit_pass_score || 0, pass: co.audit_pass_score !== '' && co.audit_pass_score != null && +sc.score >= +co.audit_pass_score };
+  }
+  return A;
 }
 
 /** Weekly staff belong to weekly periods only, everyone else to monthly periods only. */
@@ -426,7 +465,30 @@ function apiApplyPattern(staffIds, from, to, pattern) {
 
 function apiStaff() {
   requireUser_();
-  return { staff: readTable_('Staff'), companies: readTable_('Companies'), levels: readTable_('SalaryLevels') };
+  return { staff: readTable_('Staff'), companies: readTable_('Companies'), levels: readTable_('SalaryLevels'), allowances: readTable_('StaffAllowances') };
+}
+
+var ALLOWANCE_KINDS = { month: 'รายเดือน', day: 'รายวัน (ตามวันที่มาทำงาน)', diligence: 'เบี้ยขยันขั้นบันได', performance: 'ค่าผลงาน (ตาม audit)' };
+
+/** Replace the StaffAllowances rows of one person. */
+function saveAllowances_(staffId, list) {
+  var all = readTable_('StaffAllowances');
+  var keep = all.filter(function (a) { return a.staff_id !== String(staffId); });
+  var mine = all.filter(function (a) { return a.staff_id === String(staffId); });
+  var next = nextId_(all);
+  var rows = (list || []).filter(function (a) { return String(a.name || '').trim() && a.amount !== ''; }).map(function (a) {
+    if (!ALLOWANCE_KINDS[a.kind]) throw new Error('ประเภทเงินพิเศษ "' + a.kind + '" ไม่ถูกต้อง');
+    var o = { id: a.id && mine.some(function (m) { return m.id === String(a.id); }) ? String(a.id) : String(next++), staff_id: String(staffId),
+      name: String(a.name).trim(), kind: a.kind, before_probation: a.before_probation === '1' ? '1' : '0' };
+    ['amount', 'amount2', 'amount3'].forEach(function (k) {
+      var v = String(a[k] == null ? '' : a[k]).replace(/,/g, '').trim();
+      if (v !== '' && !(+v >= 0)) throw new Error(o.name + ': จำนวนเงิน "' + a[k] + '" ไม่ถูกต้อง');
+      o[k] = a.kind === 'diligence' || k === 'amount' ? v : '';
+    });
+    if (a.kind === 'diligence' && (o.amount2 === '' || o.amount3 === '')) throw new Error(o.name + ': เบี้ยขยันต้องใส่ครบ 3 ขั้น');
+    return o;
+  });
+  writeAll_('StaffAllowances', keep.concat(rows));
 }
 
 function apiSaveStaff(obj) {
@@ -438,6 +500,8 @@ function apiSaveStaff(obj) {
       throw new Error(k + ' "' + obj[k] + '" ซ้ำกับพนักงานคนอื่น');
     }
   });
+  var allowances = obj.allowances, regId = obj.reg_id;
+  delete obj.allowances; delete obj.reg_id;
   if (obj.id) {
     var row = rows.filter(function (r) { return r.id === String(obj.id); })[0];
     if (!row) throw new Error('ไม่พบพนักงาน');
@@ -447,6 +511,8 @@ function apiSaveStaff(obj) {
     obj.id = String(nextId_(rows));
     appendObjects_('Staff', [obj]);
   }
+  if (allowances) saveAllowances_(obj.id, allowances);
+  if (regId) markRegistrationApproved_(regId, obj.id);
   audit_('แก้ข้อมูลพนักงาน', obj.name);
   return obj.id;
 }
@@ -772,4 +838,37 @@ function apiSignature(code) {
   requireUser_();
   var co = readTable_('Companies').filter(function (r) { return r.code === String(code); })[0];
   return co ? signatureDataUrl_(co) : '';
+}
+
+/* ------------------------------------------------------------------ contractors: withholding rate per round */
+
+/** Contractors (40(8)) of the period whose rate HR confirms each round, with the default rate and the decision. */
+function apiWhtPending(period) {
+  requireUser_();
+  var ctx = loadContext_({ period: period });
+  var out = [];
+  ctx.staff.forEach(function (s) {
+    if (!isContractor(s) || s.wht_mode === 'always' || s.active === '0' || !inPeriodKind_(s, period)) return;
+    var sm = summaryFor_(s, period, ctx);
+    if (!sm.days.length) return;
+    var dec = ctx.whtDecisions.filter(function (w) { return w.period === period && w.staff_id === s.id; }).pop();
+    out.push({ staff_id: s.id, emp_code: s.emp_code || s.scan_id || '', name: s.name, defaultRate: s.wht_rate === '' ? '3' : s.wht_rate,
+      payment: money(sm.gross - sm.leaveDeduct), decided: !!dec, rate: dec ? dec.rate : '', tax: dec ? sm.tax : null, note: sm.whtNote });
+  });
+  return out;
+}
+
+/** HR confirms the withholding rate (%; '0' = none) of one contractor for one round. */
+function apiWhtDecide(period, staffId, rate) {
+  requireUser_();
+  assertOpenPeriod_(period);
+  rate = String(rate == null ? '' : rate).trim();
+  if (rate === '' || isNaN(+rate) || +rate < 0 || +rate > 15) throw new Error('อัตราภาษีไม่ถูกต้อง (0-15%)');
+  var s = readTable_('Staff').filter(function (x) { return x.id === String(staffId); })[0];
+  if (!s || !isContractor(s)) throw new Error('ไม่ใช่ผู้รับจ้าง 40(8)');
+  readTable_('WhtDecisions').filter(function (w) { return w.period === period && w.staff_id === s.id; })
+    .reverse().forEach(function (w) { deleteRow_('WhtDecisions', w._row); });
+  appendObjects_('WhtDecisions', [{ period: period, staff_id: s.id, rate: String(+rate), by: (currentUser_() || {}).email || '', at: nowText_() }]);
+  audit_('ยืนยันภาษีหัก ณ ที่จ่าย', period + ' ' + s.name + ' ' + rate + '%');
+  return true;
 }

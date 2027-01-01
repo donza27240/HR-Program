@@ -1,5 +1,21 @@
 # ระบบ HR บน Google Apps Script + Google Sheet (v2)
 
+อัปเดตล่าสุด: 2027-01-01 Version นี้ ก่อนใช้: รัน setupHR 1 ครั้ง (เพิ่มคอลัมน์ link ในชีท Registrations) แล้ว deploy แบบ New version
+1. 50 ทวิ: laid out like the Revenue Department form (13-digit boxes, ภ.ง.ด. boxes, all income rows, tax in Thai words, fund line, payer type, warning, signature, note), 2 pages = copy 1 and copy 2. Contractors go on row 5 (ค่าจ้างทำของ) with ภ.ง.ด.3 ticked.
+2. registration link stays on screen and every unused link has a "คัดลอกลิงก์" button in the list (links made before this version cannot be copied again).
+3. fix: the registration page said "ลิงก์ไม่ถูกต้อง" for every link (Register.html printed the token with extra quotes).
+
+อัปเดตล่าสุด: 2026-12-31 Version นี้ ก่อนใช้: deploy แบบ New version (ไม่ต้องรัน setupHR)
+1. slip check: staff with work days per week who worked more days than that, while the round has no day off in the roster or time file, get the problem "เกินโควต้า" and no slip until HR enters the OFF days (so work on days off is paid right).
+
+อัปเดตล่าสุด: 2026-12-30 Version นี้ ก่อนใช้: รัน setupHR 1 ครั้ง (เพิ่มชีท StaffAllowances, BonusLog, AuditScores, Registrations, WhtDecisions และคอลัมน์ใหม่) แล้ว deploy แบบ New version
+1. social security: report over a range of pay months (month / quarter / year) per person: wage base, employee, employer, total; totals per pay month. สปส.1-10 now uses the real employer amount (new Payslips column sso_employer).
+2. payslip: year-to-date box (Jan-Dec by pay date): income as in 50 ทวิ, social security, withholding tax.
+3. extra pay per person (staff form, any number, own names): รายเดือน / รายวัน / เบี้ยขยันขั้นบันได (3 steps, e.g. 300/400/500, no absence, leave or late in a full month; reset after a missed month; HR approves on the new page เบี้ยขยัน / ค่าผลงาน before the slip) / ค่าผลงาน (paid when the company audit score reaches its pass score, HR can stop it per person with a reason). Pay before probation: tick per item. Leave kinds that keep the diligence: ตั้งค่า > ประเภทการลา column "ไม่ตัดเบี้ยขยัน=1". Audit pass score: ตั้งค่า > บริษัท. The 3 fixed fields of 2026-12-26 are moved into this list by setupHR.
+4. work days per week (staff form) + report "ทำงานเกินวันหยุด / โอที / เงินพิเศษ" per person and company over a month range (days off from roster/time file, else days per week).
+5. new staff fill in their own details through a one-person link (staff page > สร้างลิงก์ให้พนักงานใหม่กรอกข้อมูล, valid 14 days, once); HR checks, adds code and pay, saves.
+6. contractors (ผู้รับจ้างทำของ 40(8)): no social security; withholding "เสมอ" at the set rate or "ไม่เสมอ" = confirm the rate each round on the slips page before the slip; no withholding under 1,000 baht; ภ.ง.ด.3 report (range, per person, per month, CSV); 50 ทวิ shows ภ.ง.ด.3 / 40(8); ภ.ง.ด.1 leaves them out.
+
 อัปเดตล่าสุด: 2026-12-26 Version นี้ ก่อนใช้: รัน setupHR 1 ครั้งเพื่อเพิ่มคอลัมน์ใหม่ใน Staff แล้ว deploy แบบ New version
 1. bank transfer: "ทุกธนาคาร (สรุป)" option shows every bank with a bank column and totals per bank (CSV with summary at the end); bank name shown in the list.
 2. staff fixed allowances: ค่าตำแหน่ง (บาท/เดือน), เบี้ยเลี้ยง (บาท/วันที่มาทำงาน), เบี้ยขยัน (บาท/เดือน, rules in ตั้งค่า) per staff.

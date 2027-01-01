@@ -11,13 +11,13 @@ var HR_SPREADSHEET_ID = ''; // optional: set only if the script is NOT bound to 
 var TABLES = {
   Config: ['key', 'value', 'label'],
   ArrivalRules: ['from_min', 'label', 'group'],
-  LeaveKinds: ['name', 'paid', 'quota_days'],
-  Companies: ['code', 'name', 'address', 'tax_id', 'bank_code', 'bank_account', 'signer_name', 'signature_file'],
+  LeaveKinds: ['name', 'paid', 'quota_days', 'diligence_ok'],
+  Companies: ['code', 'name', 'address', 'tax_id', 'bank_code', 'bank_account', 'signer_name', 'signature_file', 'audit_pass_score'],
   Staff: ['id', 'emp_code', 'scan_id', 'name', 'nickname', 'department', 'position', 'company_code', 'pay_type',
     'base_salary', 'daily_rate', 'email', 'sso', 'bank_account', 'start_date', 'end_date', 'active', 'level',
     'id_card', 'birth_date', 'phone', 'address', 'emergency_contact', 'contract_type', 'probation_end', 'manager_id', 'doc_folder_url',
     'bank_code', 'tax_allowance', 'end_reason', 'pvd_rate', 'pvd_employer_rate',
-    'position_allowance', 'daily_allowance', 'diligence_bonus', 'wht_rate'],
+    'position_allowance', 'daily_allowance', 'diligence_bonus', 'wht_rate', 'work_days_week', 'worker_type', 'wht_mode'],
   SalaryLevels: ['level', 'base_salary'],
   LeaveAdjust: ['id', 'year', 'staff_id', 'leave_name', 'days', 'reason', 'by', 'at'],
   Days: ['key', 'staff_id', 'date', 'day_off', 'shift_in', 'shift_out', 'scan_in', 'scan_out', 'out_next_day',
@@ -32,10 +32,21 @@ var TABLES = {
   // People who may log in to the back office (Auth.gs). role: admin | hr | viewer
   Users: ['email', 'name', 'role', 'active', 'added_at'],
   // Salary advances and loans. Paid back by installment from start_period. status: ผ่อนอยู่ | ปิด
+  // Extra pay agreed per person (Staff page). kind: month | day | diligence (amount, amount2, amount3 = steps) | performance.
+  StaffAllowances: ['id', 'staff_id', 'name', 'kind', 'amount', 'amount2', 'amount3', 'before_probation'],
+  // HR decisions per monthly period: diligence อนุมัติ / งดจ่าย, performance งดจ่าย (with the step and amount at that time).
+  BonusLog: ['id', 'period', 'staff_id', 'allowance_id', 'kind', 'step', 'amount', 'status', 'note', 'by', 'at'],
+  // Audit score of a company in a monthly period; pass = score >= Companies.audit_pass_score.
+  AuditScores: ['period', 'company_code', 'score', 'note', 'by', 'at'],
+  // New staff fill in their own details through a one-person link (token stored as SHA-256 only); HR approves.
+  // status: รอกรอก | รอตรวจ | อนุมัติ | ปฏิเสธ
+  Registrations: ['id', 'token_hash', 'note', 'created_at', 'created_by', 'expires_at', 'status', 'submitted_at', 'data_json', 'staff_id', 'decided_by', 'decided_at', 'link'],
+  // Withholding rate of a contractor (worker_type 40(8), wht_mode 'ask') confirmed by HR for one period. rate '' = none.
+  WhtDecisions: ['period', 'staff_id', 'rate', 'by', 'at'],
   Loans: ['id', 'staff_id', 'kind', 'amount', 'installment', 'start_period', 'note', 'status', 'created_at', 'by'],
   PayItems: ['id', 'period', 'staff_id', 'kind', 'label', 'amount'],
   Payslips: ['id', 'created_at', 'doc_no', 'period', 'staff_id', 'name', 'gross', 'deductions', 'net', 'detail_json',
-    'pdf_file_id', 'email_status', 'email_to', 'sent_at', 'company_code', 'taxable', 'tax', 'sso', 'sso_base', 'pvd', 'ewf'],
+    'pdf_file_id', 'email_status', 'email_to', 'sent_at', 'company_code', 'taxable', 'tax', 'sso', 'sso_base', 'pvd', 'ewf', 'sso_employer'],
   ImportLog: ['id', 'at', 'file', 'employees', 'days', 'issues'],
   // type: leave | welfare | profile. status: รออนุมัติ | อนุมัติ | ไม่อนุมัติ | ยกเลิก
   Requests: ['id', 'type', 'staff_id', 'date_from', 'date_to', 'leave_name', 'welfare_name', 'amount', 'detail', 'status',
@@ -113,8 +124,8 @@ var DEFAULT_RULES = [
 ];
 
 var DEFAULT_LEAVE = [
-  ['ลาป่วย (มีใบรับรองแพทย์)', '1', '30'], ['ลาป่วย (ไม่มีใบรับรองแพทย์)', '0', ''], ['ลากิจ', '1', '3'],
-  ['ลาพักร้อน', '1', '6'], ['วันลาพิเศษ (นักขัตฤกษ์)', '1', '13'], ['ขาดงาน (หักเงิน)', '0', '']
+  ['ลาป่วย (มีใบรับรองแพทย์)', '1', '30', ''], ['ลาป่วย (ไม่มีใบรับรองแพทย์)', '0', '', ''], ['ลากิจ', '1', '3', ''],
+  ['ลาพักร้อน', '1', '6', ''], ['วันลาพิเศษ (นักขัตฤกษ์)', '1', '13', ''], ['ขาดงาน (หักเงิน)', '0', '', '']
 ];
 
 // From the old SalaryLevels tab. Edit on the Settings page.
@@ -177,7 +188,27 @@ function setupHR() {
   if (!readTable_('SalaryLevels').length) appendRows_('SalaryLevels', DEFAULT_LEVELS);
   if (!readTable_('WelfareKinds').length) appendRows_('WelfareKinds', DEFAULT_WELFARE);
   if (!readTable_('Shifts').length) appendRows_('Shifts', DEFAULT_SHIFTS);
+  migrateAllowances_();
   return 'ok';
+}
+
+/**
+ * Move the fixed allowance columns of Staff (position_allowance, daily_allowance, diligence_bonus; Dec 2026)
+ * into StaffAllowances rows, once, then clear them.
+ */
+function migrateAllowances_() {
+  var rows = readTable_('StaffAllowances'), add = [];
+  readTable_('Staff').forEach(function (s) {
+    var list = [];
+    if (+s.position_allowance) list.push({ name: 'ค่าตำแหน่ง', kind: 'month', amount: s.position_allowance, before_probation: '1' });
+    if (+s.daily_allowance) list.push({ name: 'เบี้ยเลี้ยง', kind: 'day', amount: s.daily_allowance, before_probation: '1' });
+    if (+s.diligence_bonus) list.push({ name: 'เบี้ยขยัน', kind: 'diligence', amount: s.diligence_bonus, amount2: s.diligence_bonus, amount3: s.diligence_bonus, before_probation: '0' });
+    if (!list.length) return;
+    list.forEach(function (a) { a.staff_id = s.id; a.id = String(nextId_(rows.concat(add))); add.push(a); });
+    s.position_allowance = ''; s.daily_allowance = ''; s.diligence_bonus = '';
+    updateObject_('Staff', s);
+  });
+  if (add.length) appendObjects_('StaffAllowances', add);
 }
 
 /* ------------------------------------------------------------------ table helpers */
@@ -286,7 +317,9 @@ function appendRows_(name, rows) {
   var range = sh.getRange(start, 1, rows.length, cols);
   range.setNumberFormat('@');
   range.setValues(rows.map(function (r) {
-    return Array.isArray(r) ? r.map(function (v) { return v == null ? '' : String(v); }) : toRow_(name, r);
+    // Array rows shorter than the table (defaults written before newer columns) are padded with ''.
+    if (Array.isArray(r)) { r = r.map(function (v) { return v == null ? '' : String(v); }); while (r.length < cols) r.push(''); return r; }
+    return toRow_(name, r);
   }));
 }
 

@@ -477,3 +477,269 @@ function apiDeleteEvent(id) {
   if (row) { deleteRow_('Events', row._row); audit_('ลบกิจกรรมปฏิทิน', row.date + ' ' + row.title); }
   return true;
 }
+
+/* ------------------------------------------------------------------ diligence / performance review */
+
+/** Diligence and performance items of a monthly period: per person what the rules give and HR's decision. */
+function apiBonusReview(period) {
+  requireUser_();
+  if (isWeekPeriod(period)) return { period: period, weekly: true, rows: [], companies: [] };
+  var ctx = loadContext_({ period: period });
+  var ids = {};
+  ctx.allowances.forEach(function (a) { if (a.kind === 'diligence' || a.kind === 'performance') ids[a.staff_id] = 1; });
+  var rows = [];
+  ctx.staff.forEach(function (s) {
+    if (!ids[s.id] || !inPeriodKind_(s, period)) return;
+    var sm = summaryFor_(s, period, ctx);
+    if (!sm.days.length) return;
+    (sm.allowReview || []).forEach(function (r) {
+      r.staff_id = s.id; r.emp_code = s.emp_code || s.scan_id || ''; r.staff_name = s.name; r.company = s.company_code;
+      rows.push(r);
+    });
+  });
+  var companies = ctx.companies.map(function (c) {
+    var sc = ctx.audits.filter(function (x) { return x.period === period && x.company_code === c.code; }).pop();
+    return { code: c.code, name: c.name, passScore: c.audit_pass_score, score: sc ? sc.score : '', note: sc ? sc.note : '' };
+  });
+  return { period: period, locked: !!lockedMap_()[period], rows: rows, companies: companies };
+}
+
+/**
+ * HR decision on one person's item: 'อนุมัติ' (diligence), 'งดจ่าย' (diligence or performance) or '' (clear).
+ * The step and amount are taken from the current data, not from the page.
+ */
+function apiBonusDecide(period, staffId, allowanceId, status, note) {
+  requireUser_();
+  assertOpenPeriod_(period);
+  if (['อนุมัติ', 'งดจ่าย', ''].indexOf(status) < 0) throw new Error('สถานะไม่ถูกต้อง');
+  if (status === 'งดจ่าย' && !String(note || '').trim()) throw new Error('ใส่เหตุผลที่งดจ่าย');
+  var ctx = loadContext_({ period: period });
+  var s = ctx.staffById[staffId];
+  if (!s) throw new Error('ไม่พบพนักงาน');
+  var log = readTable_('BonusLog');
+  log.filter(function (b) { return b.period === period && b.staff_id === String(staffId) && b.allowance_id === String(allowanceId); })
+    .reverse().forEach(function (b) { deleteRow_('BonusLog', b._row); });
+  ctx.bonusLog = ctx.bonusLog.filter(function (b) { return !(b.period === period && b.staff_id === String(staffId) && b.allowance_id === String(allowanceId)); });
+  var r = (summaryFor_(s, period, ctx).allowReview || []).filter(function (x) { return x.id === String(allowanceId); })[0];
+  if (!r) throw new Error('ไม่พบรายการเงินพิเศษนี้');
+  if (status === 'อนุมัติ' && (r.kind !== 'diligence' || !r.step)) throw new Error(r.name + ' ของ ' + s.name + ' ไม่ผ่านเงื่อนไข อนุมัติไม่ได้');
+  if (status) {
+    appendObjects_('BonusLog', [{ id: nextId_(log), period: period, staff_id: s.id, allowance_id: r.id, kind: r.kind, step: r.step || '',
+      amount: r.amount, status: status, note: note || '', by: (currentUser_() || {}).email || '', at: nowText_() }]);
+  }
+  audit_('เงินพิเศษ ' + (status || 'ล้างการตัดสิน'), period + ' ' + s.name + ' ' + r.name + ' ' + (r.amount || '') + (note ? ' (' + note + ')' : ''));
+  return true;
+}
+
+/** Approve every diligence item that passed and has no decision yet. */
+function apiBonusApproveAll(period) {
+  requireUser_();
+  var n = 0;
+  apiBonusReview(period).rows.forEach(function (r) {
+    if (r.kind === 'diligence' && r.step && r.status === 'รอตรวจ') { apiBonusDecide(period, r.staff_id, r.id, 'อนุมัติ', ''); n++; }
+  });
+  return n;
+}
+
+/** Audit score of a company for a monthly period ('' clears it). */
+function apiSaveAuditScore(period, companyCode, score, note) {
+  requireUser_();
+  assertOpenPeriod_(period);
+  score = String(score == null ? '' : score).trim();
+  if (score !== '' && isNaN(+score)) throw new Error('คะแนนไม่ถูกต้อง');
+  var rows = readTable_('AuditScores').filter(function (x) { return x.period === period && x.company_code === String(companyCode); });
+  rows.reverse().forEach(function (x) { deleteRow_('AuditScores', x._row); });
+  if (score !== '') appendObjects_('AuditScores', [{ period: period, company_code: String(companyCode), score: score, note: note || '', by: (currentUser_() || {}).email || '', at: nowText_() }]);
+  audit_('คะแนน audit', period + ' บริษัท ' + companyCode + ' = ' + (score || '-'));
+  return true;
+}
+
+/* ------------------------------------------------------------------ extra cost: work on days off, OT, extra pay */
+
+/**
+ * Per person over pay months `from`..`to` (quarter, year...): days worked beyond the agreed days off, the pay for
+ * work on days off, OT pay and each kind of extra pay (StaffAllowances name), with company totals.
+ * Days off: from the roster (OFF) or the day-off status of the time file when the round has them; otherwise worked days are
+ * compared with work_days_week (expected = days employed x days per week / 7). Without either the round is
+ * not counted ("ต้องตั้งวันทำงาน/สัปดาห์").
+ */
+function apiExtraCostReport(from, to, companyCode) {
+  requireUser_();
+  if (!/^\d{4}-\d{2}$/.test(from) || !/^\d{4}-\d{2}$/.test(to) || from > to) throw new Error('ช่วงเดือนไม่ถูกต้อง');
+  var months = [];
+  for (var m = from; m <= to; m = nextMonth_(m)) months.push(m);
+  if (months.length > 24) throw new Error('เลือกได้ไม่เกิน 24 เดือน');
+  var people = {}, cats = {}, companies = {};
+  months.forEach(function (month) {
+    var ctx = loadContext_({ period: month });
+    ctx.staff.forEach(function (s) {
+      if (companyCode && s.company_code !== companyCode) return;
+      staffSummaries_(s, month, ctx).forEach(function (sm) {
+        if (!sm.days.length) return;
+        var p = people[s.id] || (people[s.id] = { staff_id: s.id, emp_code: s.emp_code || s.scan_id || '', name: s.name, company: s.company_code,
+          workDaysWeek: s.work_days_week || '', worked: 0, expected: 0, extraDays: 0, holidayPay: 0, estimate: 0, otPay: 0, extra: {}, rounds: 0, noBasis: 0, methods: {} });
+        p.rounds++;
+        var worked = sm.scanned + sm.holidayWork + sm.publicHolidayWork;
+        // Days off known from the roster (OFF / shifts) or from the day-off status of the time file.
+        var roster = sm.days.some(function (d) { return d.plan_shift || d.isOff; });
+        var hol = 0;
+        // Pay for work on days off and public holidays (holiday OT is in otPay).
+        sm.incomes.forEach(function (x) { if (/^ทำงานวันหยุด|^ทำงานวันนักขัตฤกษ์/.test(x[0])) hol += x[1]; });
+        p.worked += worked;
+        if (roster) {
+          p.methods['ตามกะ / วันหยุด'] = 1;
+          p.extraDays += sm.holidayWork + sm.publicHolidayWork;
+          p.expected += worked - sm.holidayWork - sm.publicHolidayWork;
+        } else if (+s.work_days_week > 0) {
+          p.methods['ตามวัน/สัปดาห์'] = 1;
+          var exp = Math.round(sm.employedDays * +s.work_days_week / 7);
+          var over = Math.max(0, worked - exp);
+          p.expected += exp; p.extraDays += over;
+          // Pay the slip did not include (no roster = the system does not know which days were days off).
+          var unpaid = Math.max(0, over - sm.holidayWork - sm.publicHolidayWork);
+          p.estimate += unpaid * (sm.dayRate || 0);
+        } else p.noBasis++;
+        p.holidayPay += hol;
+        p.otPay += sm.otPay || 0;
+        (sm.allowLines || []).forEach(function (x) {
+          var k = String(x[0]).split(' (')[0];
+          cats[k] = 1; p.extra[k] = (p.extra[k] || 0) + x[1];
+        });
+      });
+    });
+  });
+  var catList = Object.keys(cats).sort();
+  var rows = Object.keys(people).map(function (k) {
+    var p = people[k], extraTotal = 0;
+    catList.forEach(function (c) { p.extra[c] = money(p.extra[c] || 0); extraTotal += p.extra[c]; });
+    var r = { staff_id: p.staff_id, emp_code: p.emp_code, name: p.name, company: p.company, workDaysWeek: p.workDaysWeek,
+      method: Object.keys(p.methods).join(', ') || '-', noBasis: p.noBasis, rounds: p.rounds,
+      worked: p.worked, expected: p.expected, extraDays: p.extraDays, holidayPay: money(p.holidayPay), estimate: money(p.estimate),
+      otPay: money(p.otPay), extra: p.extra, extraTotal: money(extraTotal) };
+    r.total = money(r.holidayPay + r.otPay + r.extraTotal);
+    var co = companies[p.company] || (companies[p.company] = { code: p.company, people: 0, extraDays: 0, holidayPay: 0, estimate: 0, otPay: 0, extra: {}, extraTotal: 0, total: 0 });
+    co.people++; co.extraDays += r.extraDays; co.holidayPay += r.holidayPay; co.estimate += r.estimate; co.otPay += r.otPay; co.extraTotal += r.extraTotal; co.total += r.total;
+    catList.forEach(function (c) { co.extra[c] = (co.extra[c] || 0) + r.extra[c]; });
+    return r;
+  }).filter(function (r) { return r.extraDays || r.total || r.noBasis; })
+    .sort(function (a, b) { return b.extraDays - a.extraDays || b.total - a.total; });
+  var coList = Object.keys(companies).sort().map(function (k) {
+    var c = companies[k];
+    ['holidayPay', 'estimate', 'otPay', 'extraTotal', 'total'].forEach(function (f) { c[f] = money(c[f]); });
+    catList.forEach(function (x) { c.extra[x] = money(c.extra[x]); });
+    c.name = k ? (companyOf_(k) || {}).name || k : 'ยังไม่ระบุบริษัท';
+    return c;
+  });
+  return { from: from, to: to, months: months.length, categories: catList, rows: rows, companies: coList };
+}
+
+function nextMonth_(m) {
+  var y = +m.substr(0, 4), n = +m.substr(5, 2) + 1;
+  if (n > 12) { y++; n = 1; }
+  return y + '-' + ('0' + n).slice(-2);
+}
+
+/* ------------------------------------------------------------------ self registration of new staff */
+
+// Fields a new staff member fills in. Pay, welfare and codes are set by HR when approving.
+var REG_FIELDS = ['name', 'nickname', 'id_card', 'birth_date', 'phone', 'email', 'address', 'emergency_contact', 'bank_code', 'bank_account'];
+var REG_DAYS = 14;
+
+function regHash_(token) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(token)).map(function (b) { return ('0' + ((b + 256) % 256).toString(16)).slice(-2); }).join('');
+}
+
+/** HR: a one-person link, valid REG_DAYS days, for one submission. */
+function apiCreateRegLink(note) {
+  requireUser_();
+  var token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').substr(0, 8);
+  var rows = readTable_('Registrations');
+  var exp = new Date(Date.now() + REG_DAYS * 86400000);
+  var url = '';
+  try { url = ScriptApp.getService().getUrl() || ''; } catch (e) { url = ''; }
+  url += '?reg=' + token;
+  appendObjects_('Registrations', [{ id: nextId_(rows), token_hash: regHash_(token), note: String(note || '').substr(0, 100), created_at: nowText_(),
+    created_by: (currentUser_() || {}).email || '', expires_at: Utilities.formatDate(exp, Session.getScriptTimeZone(), 'yyyy-MM-dd'), status: 'รอกรอก', link: url }]);
+  audit_('สร้างลิงก์กรอกข้อมูลพนักงานใหม่', note || '');
+  return { url: url, expires: Utilities.formatDate(exp, Session.getScriptTimeZone(), 'yyyy-MM-dd') };
+}
+
+/** HR: registrations, newest first (data only for submitted ones). */
+function apiRegistrations() {
+  requireUser_();
+  return readTable_('Registrations').map(function (r) {
+    var d = {};
+    try { d = JSON.parse(r.data_json || '{}'); } catch (e) { d = {}; }
+    return { id: r.id, note: r.note, created_at: r.created_at, expires_at: r.expires_at, status: r.status, submitted_at: r.submitted_at,
+      data: d, staff_id: r.staff_id, link: r.status === 'รอกรอก' ? r.link : '', expired: r.status === 'รอกรอก' && r.expires_at < todayIso_() };
+  }).reverse();
+}
+
+/** HR: reject, or cancel an unused link. */
+function apiRejectRegistration(id) {
+  requireUser_();
+  var r = readTable_('Registrations').filter(function (x) { return x.id === String(id); })[0];
+  if (!r) throw new Error('ไม่พบรายการ');
+  if (r.status === 'อนุมัติ') throw new Error('อนุมัติไปแล้ว');
+  r.status = 'ปฏิเสธ'; r.decided_by = (currentUser_() || {}).email || ''; r.decided_at = nowText_();
+  updateObject_('Registrations', r);
+  audit_('ปฏิเสธข้อมูลพนักงานใหม่', r.id + ' ' + r.note);
+  return true;
+}
+
+/** Called by apiSaveStaff when HR saves a new staff member made from a registration. */
+function markRegistrationApproved_(regId, staffId) {
+  var r = readTable_('Registrations').filter(function (x) { return x.id === String(regId); })[0];
+  if (!r || r.status !== 'รอตรวจ') return;
+  r.status = 'อนุมัติ'; r.staff_id = String(staffId); r.decided_by = (currentUser_() || {}).email || ''; r.decided_at = nowText_();
+  updateObject_('Registrations', r);
+}
+
+function regRow_(token) {
+  var h = regHash_(String(token || ''));
+  var r = readTable_('Registrations').filter(function (x) { return x.token_hash === h; })[0];
+  if (!r || !token) throw new Error('ลิงก์ไม่ถูกต้อง กรุณาติดต่อฝ่ายบุคคล');
+  if (r.status !== 'รอกรอก') throw new Error(r.status === 'รอตรวจ' || r.status === 'อนุมัติ' ? 'ส่งข้อมูลแล้ว ฝ่ายบุคคลกำลังตรวจสอบ' : 'ลิงก์นี้ถูกยกเลิกแล้ว กรุณาติดต่อฝ่ายบุคคล');
+  if (r.expires_at < todayIso_()) throw new Error('ลิงก์หมดอายุ กรุณาขอลิงก์ใหม่จากฝ่ายบุคคล');
+  return r;
+}
+
+/** Public (registration page, no login): check the link and give the bank list. */
+function regInfo(token) {
+  var r = regRow_(token);
+  var co = readTable_('Companies')[0] || {};
+  return { banks: BANKS, note: r.note, expires: r.expires_at, company: co.name || '' };
+}
+
+/** Public: save the form once. Only REG_FIELDS are kept; everything is checked here. */
+function regSubmit(token, data) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var r = regRow_(token);
+    data = data || {};
+    var d = {};
+    REG_FIELDS.forEach(function (k) { d[k] = String(data[k] == null ? '' : data[k]).trim().substr(0, k === 'address' ? 300 : 100); });
+    d.id_card = d.id_card.replace(/\D/g, '');
+    d.bank_account = d.bank_account.replace(/[^0-9]/g, '');
+    if (!d.name || d.name.split(/\s+/).length < 2) throw new Error('กรอกชื่อและนามสกุล');
+    if (!/^\d{13}$/.test(d.id_card) || !thaiIdOk_(d.id_card)) throw new Error('เลขบัตรประชาชนไม่ถูกต้อง');
+    if (d.birth_date && !/^\d{4}-\d{2}-\d{2}$/.test(d.birth_date)) throw new Error('วันเกิดไม่ถูกต้อง');
+    if (!/^0\d{8,9}$/.test(d.phone.replace(/\D/g, ''))) throw new Error('เบอร์โทรไม่ถูกต้อง');
+    if (d.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email)) throw new Error('อีเมลไม่ถูกต้อง');
+    if (!d.address) throw new Error('กรอกที่อยู่');
+    if (d.bank_code && !BANKS.some(function (b) { return b[0] === d.bank_code; })) throw new Error('เลือกธนาคารจากรายการ');
+    if (d.bank_code && d.bank_account.length < 10) throw new Error('เลขบัญชีต้องมีอย่างน้อย 10 หลัก');
+    r.data_json = JSON.stringify(d); r.status = 'รอตรวจ'; r.submitted_at = nowText_();
+    updateObject_('Registrations', r);
+    audit_('พนักงานใหม่ส่งข้อมูล', r.id + ' ' + d.name);
+    return true;
+  } finally { lock.releaseLock(); }
+}
+
+/** Thai national ID check digit. */
+function thaiIdOk_(id) {
+  var sum = 0;
+  for (var i = 0; i < 12; i++) sum += +id.charAt(i) * (13 - i);
+  return (11 - sum % 11) % 10 === +id.charAt(12);
+}

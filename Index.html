@@ -222,6 +222,7 @@ function toggleTheme() {
   <a data-p="import" tabindex="0"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>นำเข้าไฟล์สแกน</a>
   <div class="grp">เงินเดือน</div>
   <a data-p="slips" tabindex="0"><svg viewBox="0 0 24 24"><path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h3"/></svg>สลิป / อีเมล</a>
+  <a data-p="bonus" tabindex="0"><svg viewBox="0 0 24 24"><path d="M12 2l3 6 6 .9-4.5 4.3 1 6.3L12 16.6 6.5 19.5l1-6.3L3 8.9 9 8z"/></svg>เบี้ยขยัน / ค่าผลงาน</a>
   <a data-p="reports" tabindex="0"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>รายงาน / เงินกู้</a>
   <div class="grp">บุคลากร</div>
   <a data-p="staff" tabindex="0"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M22 21a7 7 0 0 0-4-6.3"/></svg>พนักงาน</a>
@@ -517,7 +518,7 @@ function makeSlip() { call('apiCreateSlip', S.staffId, S.period).then(function (
 /* ---------------------------------------------------------------- slips + email */
 PAGES.slips = function () {
   call('apiSlips', S.period).then(function (rows) {
-    var h = '<h2>สลิปเงินเดือน และส่งอีเมล (รอบ ' + esc(periodLabel(S.period)) + ')</h2>' +
+    var h = '<h2>สลิปเงินเดือน และส่งอีเมล (รอบ ' + esc(periodLabel(S.period)) + ')</h2><div id="whtbox"></div>' +
       '<p><button onclick="allSlips()">สร้างสลิปทุกคนที่สถานะพร้อม</button> <button onclick="sendSlips()">ส่งอีเมลทุกใบที่ยังไม่ส่ง</button></p>' +
       '<div class="card"><b>ไฟล์โอนเงินเดือน</b> ธนาคาร <select id="bk"><option value="ALL">ทุกธนาคาร (สรุป)</option>' + S.init.banks.map(function (b) { return '<option value="' + b[0] + '">' + esc(b[1]) + '</option>'; }).join('') + '</select>' +
       ' บริษัท <select id="bc"><option value="">ทุกบริษัท</option>' + companyOptions('') + '</select>' +
@@ -530,8 +531,27 @@ PAGES.slips = function () {
         '<td><button onclick="sendSlips(' + s.id + ',\'' + esc(s.email) + '\')"' + (s.email ? '' : ' disabled') + '>ส่ง</button></td></tr>';
     });
     $('main').innerHTML = h + '</table>';
+    loadWht();
   });
 };
+function loadWht() {
+  call('apiWhtPending', S.period).then(function (list) {
+    if (!$('whtbox')) return;
+    if (!list.length) { $('whtbox').innerHTML = ''; return; }
+    var wait = list.filter(function (x) { return !x.decided; }).length;
+    $('whtbox').innerHTML = '<div class="card blk"><b>ภาษีหัก ณ ที่จ่าย ผู้รับจ้าง 40(8) (ยืนยันทุกรอบ)</b>' +
+      (wait ? ' <span class="warn">รอยืนยัน ' + wait + ' คน ออกสลิปคนนั้นไม่ได้จนกว่าจะยืนยัน</span>' : ' <span class="ok">ยืนยันครบแล้ว</span>') +
+      '<table><tr><th>รหัส</th><th>ชื่อ</th><th class="n">ยอดจ่ายรอบนี้</th><th>อัตรา</th><th class="n">ภาษีที่หัก</th><th></th></tr>' +
+      list.map(function (x) {
+        var cur = x.decided ? x.rate : x.defaultRate;
+        return '<tr><td>' + esc(x.emp_code) + '</td><td>' + esc(x.name) + '</td><td class="n">' + baht(x.payment) + '</td>' +
+          '<td><select id="wr_' + x.staff_id + '" style="width:auto">' + ['0', '1', '2', '3', '5', '10', '15'].map(function (r) { return '<option value="' + r + '"' + (String(+cur) === r ? ' selected' : '') + '>' + (r === '0' ? 'ไม่หัก' : r + '%') + '</option>'; }).join('') + '</select></td>' +
+          '<td class="n">' + (x.decided ? baht(x.tax) : '-') + (x.note ? '<span class="muted"> ' + esc(x.note) + '</span>' : '') + '</td>' +
+          '<td><button onclick="whtSet(\'' + x.staff_id + '\')">' + (x.decided ? 'เปลี่ยน' : 'ยืนยัน') + '</button></td></tr>';
+      }).join('') + '</table><p class="muted">ยอดจ่ายต่ำกว่า 1,000 บาทไม่หัก ยอดนี้ไปอยู่ในรายงาน ภ.ง.ด.3 และ 50 ทวิ</p></div>';
+  });
+}
+function whtSet(id) { call('apiWhtDecide', S.period, id, $('wr_' + id).value).then(function () { msg('บันทึกแล้ว'); loadWht(); }); }
 function bankFile(save) {
   call('apiBankFile', S.period, $('bk').value, $('bc').value, save).then(function (r) {
     var h = (r.locked ? '' : '<p class="warn">รอบนี้ยังไม่ได้ปิด ยอดอาจเปลี่ยนถ้ามีการแก้ไข ควรปิดรอบก่อนส่งไฟล์ให้ธนาคาร</p>') +
@@ -671,6 +691,14 @@ PAGES.reports = function () {
   var comp = '<option value="">ทุกบริษัท</option>' + companyOptions('');
   var h = '<h2>รายงาน (รอบ ' + esc(periodLabel(S.period)) + ')</h2><p class="muted">ยอดมาจากสลิปล่าสุดของแต่ละคน สร้างสลิปและปิดรอบก่อนทำรายงาน ไฟล์ CSV ใช้ตรวจและคีย์ลงเว็บประกันสังคม / กรมสรรพากร</p>' +
     '<div class="card blk"><b>ประกันสังคม สปส.1-10</b> บริษัท <select id="rs_c">' + comp + '</select> <button onclick="ssoRep(false)">ดู</button> <button onclick="ssoRep(true)">สร้าง CSV</button><div id="rs_o"></div></div>' +
+    '<div class="card blk"><b>สรุปประกันสังคมตามช่วง (รายคน / รายเดือนที่จ่าย)</b> ' + rangePicker('ss') + ' บริษัท <select id="ss_c">' + comp + '</select>' +
+    ' <button onclick="ssoSum(false)">ดู</button> <button onclick="ssoSum(true)">สร้าง CSV</button>' +
+    '<p class="muted">นับตามเดือนที่จ่ายเงิน ฐานค่าจ้าง ยอดลูกจ้างจ่าย และยอดนายจ้างสมทบของแต่ละคน ใช้เป็นค่าใช้จ่ายบริษัทรายคน และให้พนักงานใช้ลดหย่อนภาษีปลายปี</p><div id="ss_o"></div></div>' +
+    '<div class="card blk"><b>ทำงานเกินวันหยุด / โอที / เงินพิเศษ (ค่าใช้จ่ายส่วนเพิ่ม)</b> ' + rangePicker('xc') + ' บริษัท <select id="xc_c">' + comp + '</select> <button onclick="extraRep()">ดู</button>' +
+    '<p class="muted">วันทำงานเกิน: นับวันที่มาทำงานในวัน OFF ตามตารางกะ ถ้าไม่มีกะใช้จำนวนวันทำงาน/สัปดาห์ในข้อมูลพนักงาน (ไม่มีทั้งสองอย่าง = นับไม่ได้) ใช้ดูความช่วยเหลือของพนักงาน (KPI) และค่าใช้จ่ายที่บริษัทจ่ายเพิ่ม</p><div id="xc_o"></div></div>' +
+    '<div class="card blk"><b>ภ.ง.ด.3 ผู้รับจ้าง 40(8) (ภาษีหัก ณ ที่จ่าย)</b> ' + rangePicker('p3') + ' บริษัท <select id="p3_c">' + comp + '</select>' +
+    ' <button onclick="pnd3Rep(false)">ดู</button> <button onclick="pnd3Rep(true)">สร้าง CSV</button>' +
+    '<p class="muted">ยอดหักรายคนและยอดรวมแต่ละเดือนที่จ่าย ใช้เทียบกับยอดที่นำส่งสรรพากร 50 ทวิของผู้รับจ้างออกจากการ์ด 50 ทวิด้านล่าง (แบบ ภ.ง.ด.3)</p><div id="p3_o"></div></div>' +
     '<div class="card blk"><b>ภ.ง.ด.1</b> บริษัท <select id="rp_c">' + comp + '</select> <button onclick="pndRep(false)">ดู</button> <button onclick="pndRep(true)">สร้าง CSV</button><div id="rp_o"></div></div>' +
     '<div class="card blk"><b>หนังสือรับรอง 50 ทวิ</b> ปี <input id="rc_y" size="5" value="' + year + '"> บริษัท <select id="rc_c">' + comp + '</select> ' +
     'พนักงาน <select id="rc_s"><option value="">ทุกคน</option>' + S.init.staff.map(function (x) { return '<option value="' + x.id + '">' + esc(x.code) + ' ' + esc(x.name) + '</option>'; }).join('') + '</select>' +
@@ -686,6 +714,58 @@ PAGES.reports = function () {
   $('main').innerHTML = h;
   loadLoans();
 };
+/** Pay-month range: preset (month / quarter / year) + from-to month inputs. Value by rangeVal(id). */
+function rangePicker(id) {
+  var y = S.period.substr(0, 4), m = S.period.substr(0, 7), q = Math.floor((+S.period.substr(5, 2) - 1) / 3);
+  var opts = [['m', 'เดือน ' + m, m, m]].concat([0, 1, 2, 3].map(function (i) {
+    return ['q' + i, 'ไตรมาส ' + (i + 1) + '/' + y, y + '-' + ('0' + (i * 3 + 1)).slice(-2), y + '-' + ('0' + (i * 3 + 3)).slice(-2)];
+  }), [['y', 'ทั้งปี ' + y, y + '-01', y + '-12']]);
+  return '<select id="' + id + '_p" onchange="var o=this.selectedOptions[0];$(\'' + id + '_f\').value=o.dataset.f;$(\'' + id + '_t\').value=o.dataset.t">' +
+    opts.map(function (o) { return '<option value="' + o[0] + '" data-f="' + o[2] + '" data-t="' + o[3] + '"' + (o[0] === 'q' + q ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
+    ' จาก <input id="' + id + '_f" type="month" value="' + opts[q + 1][2] + '" style="width:auto"> ถึง <input id="' + id + '_t" type="month" value="' + opts[q + 1][3] + '" style="width:auto">';
+}
+function rangeVal(id) { return [$(id + '_f').value, $(id + '_t').value]; }
+function ssoSum(save) {
+  var r0 = rangeVal('ss');
+  call('apiSsoSummary', r0[0], r0[1], $('ss_c').value, save).then(function (r) {
+    $('ss_o').innerHTML = fileLink(r) + (r.rows.length ? repTable(['รหัส', 'ชื่อ-สกุล', 'เดือน', 'ฐานค่าจ้างรวม', 'ลูกจ้างจ่าย', 'นายจ้างสมทบ', 'รวมนำส่ง'],
+      r.rows.map(function (x) { return [x.emp_code, x.name, String(x.months), x.wage, x.sso, x.employer, x.total]; })
+        .concat([['', 'รวม ' + r.rows.length + ' คน', '', r.total.wage, r.total.sso, r.total.employer, r.total.all]])) +
+      '<h3>ยอดนำส่งแต่ละเดือน</h3>' + repTable(['เดือนที่จ่าย', 'คน', 'ฐานค่าจ้าง', 'ลูกจ้าง', 'นายจ้าง', 'รวมนำส่ง'],
+        r.byMonth.map(function (m) { return [m.month, String(m.count), m.wage, m.sso, m.employer, m.total]; }))
+      : '<p class="muted">ไม่มียอดประกันสังคมในช่วงนี้</p>');
+  });
+}
+function extraRep() {
+  var r0 = rangeVal('xc');
+  $('xc_o').innerHTML = '<p class="muted">กำลังคำนวณ...</p>';
+  call('apiExtraCostReport', r0[0], r0[1], $('xc_c').value).then(function (r) {
+    var cats = r.categories;
+    var est = r.rows.some(function (x) { return x.estimate; });
+    var head = ['บริษัท', 'คน', 'วันเกิน', 'ค่าแรงวันหยุด (จ่ายแล้ว)'].concat(est ? ['ประมาณการที่ยังไม่จ่าย'] : [], ['ค่าโอที'], cats, ['รวม']);
+    var h = '<h3>รวมรายบริษัท</h3>' + repTable(head, r.companies.map(function (c) {
+      return [c.name, String(c.people), String(c.extraDays), c.holidayPay].concat(est ? [c.estimate] : [], [c.otPay], cats.map(function (k) { return c.extra[k] || 0; }), [c.total]);
+    }));
+    h += '<h3>รายคน (เรียงตามวันทำงานเกิน)</h3>' + (r.rows.length ? repTable(['รหัส', 'ชื่อ', 'วิธีนับ', 'วัน/สัปดาห์', 'วันทำงาน', 'โควต้า', 'วันเกิน', 'ค่าแรงวันหยุด'].concat(est ? ['ประมาณการ'] : [], ['ค่าโอที'], cats, ['รวม']),
+      r.rows.map(function (x) {
+        return [x.emp_code, x.name, x.noBasis ? 'นับไม่ได้ ' + x.noBasis + ' รอบ: ต้องตั้งวันทำงาน/สัปดาห์ หรือจัดกะ' : x.method, x.workDaysWeek || '-', String(x.worked), String(x.expected), String(x.extraDays), x.holidayPay]
+          .concat(est ? [x.estimate] : [], [x.otPay], cats.map(function (k) { return x.extra[k] || 0; }), [x.total]);
+      })) : '<p class="muted">ไม่มีรายการ</p>') +
+      (est ? '<p class="warn">ประมาณการที่ยังไม่จ่าย = วันเกินของคนที่ไม่มีกะ x ค่าแรงต่อวัน สลิปของคนนั้นจะออกไม่ได้จนกว่าจะใส่กะ OFF ในวันหยุด ระบบจึงคิดค่าทำงานวันหยุดให้ถูกต้อง</p>' : '');
+    $('xc_o').innerHTML = '<div style="overflow-x:auto">' + h + '</div>';
+  });
+}
+function pnd3Rep(save) {
+  var r0 = rangeVal('p3');
+  call('apiPnd3Report', r0[0], r0[1], $('p3_c').value, save).then(function (r) {
+    $('p3_o').innerHTML = fileLink(r) + (r.lines.length ?
+      repTable(['เดือนที่จ่าย', 'รายการ', 'เงินได้', 'ภาษีที่หัก'], r.byMonth.map(function (m) { return [m.month, String(m.count), m.income, m.tax]; })
+        .concat([['รวม', String(r.lines.length), r.totalIncome, r.totalTax]])) +
+      '<h3>รายคน</h3>' + repTable(['รหัส', 'ชื่อ', 'เลขผู้เสียภาษี', 'รอบ', 'เงินได้', 'ภาษีที่หัก'], r.rows.map(function (p) { return [p.emp_code, p.name, p.id_card, String(p.count), p.income, p.tax]; })) +
+      '<h3>ทุกรายการ</h3>' + repTable(['วันที่จ่าย', 'รหัส', 'ชื่อ', 'อัตรา %', 'เงินได้', 'ภาษี'], r.lines.map(function (l) { return [l.paid_date, l.emp_code, l.first + ' ' + l.last, String(l.rate), l.income, l.tax]; }))
+      : '<p class="muted">ไม่มีรายการผู้รับจ้าง 40(8) ในช่วงนี้</p>');
+  });
+}
 function repTable(head, rows) {
   return '<table><tr>' + head.map(function (x) { return '<th>' + x + '</th>'; }).join('') + '</tr>' + rows.map(function (r) {
     return '<tr>' + r.map(function (x) { return '<td' + (typeof x === 'number' ? ' class="n"' : '') + '>' + (typeof x === 'number' ? baht(x) : esc(x)) + '</td>'; }).join('') + '</tr>';
@@ -733,19 +813,17 @@ function closeLoan(id) {
 /* ---------------------------------------------------------------- staff */
 var STAFF_FIELDS = [['emp_code', 'รหัสพนักงาน (เช่น CSCP-3001)'], ['scan_id', 'รหัสในเครื่องสแกน'], ['name', 'ชื่อ-สกุล'], ['nickname', 'ชื่อเล่น'],
   ['department', 'ฝ่าย'], ['position', 'ตำแหน่ง'], ['company_code', 'บริษัท'], ['pay_type', 'ประเภทการจ้าง'], ['level', 'เลเวลเงินเดือน (รายเดือน)'], ['base_salary', 'ฐานเงินเดือน (ใช้เมื่อไม่เลือกเลเวล)'],
-  ['daily_rate', 'ค่าแรงรายวัน (รายวัน / รายวีค)'], ['email', 'อีเมล (ส่งสลิป)'], ['bank_code', 'ธนาคาร (รับเงินเดือน)'], ['bank_account', 'เลขบัญชีธนาคาร'], ['tax_allowance', 'ลดหย่อนภาษีเพิ่มเติม (บาท/ปี) เช่น คู่สมรส บุตร ประกัน'], ['pvd_rate', 'กองทุนสำรองเลี้ยงชีพ: พนักงานสะสม % (ว่าง = ไม่เป็นสมาชิก)'], ['pvd_employer_rate', 'กองทุนสำรองเลี้ยงชีพ: บริษัทสมทบ %'], ['wht_rate', 'ภาษีหัก ณ ที่จ่าย'],
-  ['position_allowance', 'ค่าตำแหน่ง (บาท/เดือน)'], ['daily_allowance', 'เบี้ยเลี้ยง (บาท/วันที่มาทำงาน)'], ['diligence_bonus', 'เบี้ยขยัน (บาท/เดือน, ได้เมื่อผ่านเกณฑ์ในตั้งค่า)'], ['start_date', 'วันเริ่มงาน (ถ้าเข้ากลางรอบ)'],
+  ['daily_rate', 'ค่าแรงรายวัน (รายวัน / รายวีค)'], ['email', 'อีเมล (ส่งสลิป)'], ['bank_code', 'ธนาคาร (รับเงินเดือน)'], ['bank_account', 'เลขบัญชีธนาคาร'], ['tax_allowance', 'ลดหย่อนภาษีเพิ่มเติม (บาท/ปี) เช่น คู่สมรส บุตร ประกัน'], ['pvd_rate', 'กองทุนสำรองเลี้ยงชีพ: พนักงานสะสม % (ว่าง = ไม่เป็นสมาชิก)'], ['pvd_employer_rate', 'กองทุนสำรองเลี้ยงชีพ: บริษัทสมทบ %'], ['wht_rate', 'ภาษีหัก ณ ที่จ่าย (ผู้รับจ้าง = อัตราเริ่มต้น)'], ['worker_type', 'ประเภทผู้มีเงินได้'], ['wht_mode', 'ผู้รับจ้าง: การหักภาษี ณ ที่จ่าย'], ['start_date', 'วันเริ่มงาน (ถ้าเข้ากลางรอบ)'],
   ['end_date', 'วันสิ้นสุดงาน / สิ้นสุดสัญญา'], ['end_reason', 'เหตุผลการออก (มีผลกับค่าชดเชย)'], ['sso', 'หักประกันสังคม'], ['active', 'ยังทำงานอยู่'],
   ['id_card', 'เลขบัตรประชาชน'], ['birth_date', 'วันเกิด'], ['phone', 'เบอร์โทร'], ['address', 'ที่อยู่'], ['emergency_contact', 'ผู้ติดต่อฉุกเฉิน (ชื่อ / เบอร์)'],
-  ['contract_type', 'ประเภทสัญญา'], ['probation_end', 'วันครบทดลองงาน'], ['manager_id', 'หัวหน้างาน'], ['doc_folder_url', 'ลิงก์โฟลเดอร์เอกสาร (Drive)']];
+  ['contract_type', 'ประเภทสัญญา'], ['probation_end', 'วันครบทดลองงาน'], ['manager_id', 'หัวหน้างาน'], ['work_days_week', 'ทำงานกี่วันต่อสัปดาห์ (ใช้นับวันทำงานเกิน)'], ['doc_folder_url', 'ลิงก์โฟลเดอร์เอกสาร (Drive)']];
 var STAFF = [], LEVELS = [];
 // Sections of the staff form. Every key of STAFF_FIELDS is in exactly one section.
 var STAFF_GROUPS = [
   ['ข้อมูลส่วนตัว', ['emp_code', 'scan_id', 'name', 'nickname', 'id_card', 'birth_date', 'phone', 'email', 'emergency_contact', 'address']],
-  ['งาน', ['company_code', 'department', 'position', 'manager_id', 'contract_type', 'start_date', 'probation_end', 'end_date', 'end_reason', 'active', 'doc_folder_url']],
+  ['งาน', ['company_code', 'department', 'position', 'manager_id', 'work_days_week', 'contract_type', 'start_date', 'probation_end', 'end_date', 'end_reason', 'active', 'doc_folder_url']],
   ['เงินเดือน', ['pay_type', 'level', 'base_salary', 'daily_rate', 'sso', 'bank_code', 'bank_account']],
-  ['สวัสดิการ / เงินเพิ่มประจำ', ['position_allowance', 'daily_allowance', 'diligence_bonus']],
-  ['ภาษีและกองทุน', ['wht_rate', 'tax_allowance', 'pvd_rate', 'pvd_employer_rate']]];
+  ['ภาษีและกองทุน', ['worker_type', 'wht_rate', 'wht_mode', 'tax_allowance', 'pvd_rate', 'pvd_employer_rate']]];
 var WHT_RATES = [['', 'อัตโนมัติ (อัตราก้าวหน้า ประมาณทั้งปี)'], ['0', 'ไม่หัก'], ['1', '1%'], ['2', '2%'], ['3', '3%'], ['5', '5%'], ['10', '10%'], ['15', '15%']];
 var PROBATION_DAYS = [30, 45, 60, 90, 119];
 /** Last day of probation = start date + days - 1 (the start date counts as day 1). The date stays editable. */
@@ -761,13 +839,15 @@ PAGES.staff = function () {
   call('apiStaff').then(function (r) {
     STAFF = r.staff;
     LEVELS = r.levels;
+    ALLOW = r.allowances || [];
     STAFF_COMP = {};
     r.companies.forEach(function (c) { STAFF_COMP[c.code] = c.name; });
     var F = S.staffFilter = S.staffFilter || { q: '', company: '', type: '', status: 'active' };
     function opt(v, label, cur) { return '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(label) + '</option>'; }
     var types = {};
     STAFF.forEach(function (s) { if (s.pay_type) types[s.pay_type] = 1; });
-    $('main').innerHTML = '<h2>พนักงาน <button onclick="editStaff()">+ เพิ่มพนักงาน</button></h2><div id="sedit"></div><div id="sdetail"></div>' +
+    $('main').innerHTML = '<h2>พนักงาน <button onclick="editStaff()">+ เพิ่มพนักงาน</button> <button onclick="regLink()">สร้างลิงก์ให้พนักงานใหม่กรอกข้อมูล</button></h2>' +
+      '<div id="sregnew"></div><div id="sreg"></div><div id="sedit"></div><div id="sdetail"></div>' +
       '<div class="filters"><input id="sfq" placeholder="ค้นหา รหัส ชื่อ ชื่อเล่น ตำแหน่ง อีเมล" value="' + esc(F.q) + '">' +
       '<select id="sfc">' + opt('', 'ทุกบริษัท', F.company) + r.companies.map(function (c) { return opt(c.code, c.name, F.company); }).join('') + opt('-', 'ยังไม่ระบุบริษัท', F.company) + '</select>' +
       '<select id="sft">' + opt('', 'ทุกประเภทการจ้าง', F.type) + Object.keys(types).map(function (t) { return opt(t, t, F.type); }).join('') + '</select>' +
@@ -779,8 +859,51 @@ PAGES.staff = function () {
       };
     });
     staffList();
+    loadRegs();
   });
 };
+var REGS = [];
+function loadRegs() {
+  call('apiRegistrations').then(function (rows) {
+    REGS = rows;
+    var open = rows.filter(function (r) { return r.status === 'รอตรวจ' || (r.status === 'รอกรอก' && !r.expired); });
+    if (!open.length) { $('sreg').innerHTML = ''; return; }
+    $('sreg').innerHTML = '<div class="card blk"><b>พนักงานใหม่กรอกข้อมูลเอง</b><table><tr><th>ส่งเมื่อ</th><th>หมายเหตุ</th><th>ชื่อ</th><th>เลขบัตร / เบอร์</th><th>สถานะ</th><th></th></tr>' +
+      open.map(function (r) {
+        var d = r.data || {};
+        return '<tr><td>' + esc(r.submitted_at || '-') + '</td><td>' + esc(r.note || '-') + '</td><td>' + esc(d.name || '-') + '</td><td>' + esc([d.id_card, d.phone].filter(String).join(' / ') || '-') + '</td>' +
+          '<td>' + (r.status === 'รอตรวจ' ? '<span class="warn">รอตรวจ</span>' : '<span class="muted">รอกรอก (ถึง ' + esc(r.expires_at) + ')</span>') + '</td><td style="white-space:nowrap">' +
+          (r.status === 'รอตรวจ' ? '<button onclick="regApprove(\'' + r.id + '\')">ตรวจ / ใส่รหัส</button> ' : '') +
+          (r.link ? '<button onclick="regCopy(\'' + r.id + '\')">คัดลอกลิงก์</button> ' : '') +
+          '<button onclick="regReject(\'' + r.id + '\',\'' + r.status + '\')">' + (r.status === 'รอตรวจ' ? 'ปฏิเสธ' : 'ยกเลิกลิงก์') + '</button></td></tr>';
+      }).join('') + '</table></div>';
+  });
+}
+function regLink() {
+  var note = prompt('หมายเหตุ (เช่น ชื่อผู้สมัคร / ตำแหน่ง) ใช้ดูในรายการ');
+  if (note === null) return;
+  call('apiCreateRegLink', note).then(function (r) {
+    $('sregnew').innerHTML = ('<div class="card blk"><b>ลิงก์สำหรับ ' + esc(note || 'พนักงานใหม่') + '</b> (ใช้ได้ครั้งเดียว ถึง ' + esc(r.expires) + ')' +
+      '<p><input id="reg_url" readonly value="' + esc(r.url) + '" style="width:100%" onclick="this.select()"></p><button onclick="navigator.clipboard.writeText($(\'reg_url\').value);msg(\'คัดลอกแล้ว\')">คัดลอกลิงก์</button>' +
+      ' <span class="muted">ส่งลิงก์นี้ให้พนักงานคนนั้นคนเดียว (LINE / อีเมล)</span></div>');
+    setTimeout(loadRegs, 300);
+  });
+}
+function regCopy(id) {
+  var r = REGS.filter(function (x) { return x.id === id; })[0];
+  navigator.clipboard.writeText(r.link).then(function () { msg('คัดลอกลิงก์แล้ว'); }, function () { prompt('คัดลอกลิงก์นี้', r.link); });
+}
+function regApprove(id) {
+  var r = REGS.filter(function (x) { return x.id === id; })[0];
+  var d = r.data || {}, s = { pay_type: 'รายเดือน', sso: '1', active: '1' };
+  ['name', 'nickname', 'id_card', 'birth_date', 'phone', 'email', 'address', 'emergency_contact', 'bank_code', 'bank_account'].forEach(function (k) { s[k] = d[k] || ''; });
+  editStaff(null, s, id);
+  msg('ตรวจข้อมูล ใส่รหัสพนักงาน บริษัท เงินเดือน แล้วกดบันทึก');
+}
+function regReject(id, status) {
+  if (!confirm(status === 'รอตรวจ' ? 'ปฏิเสธข้อมูลนี้?' : 'ยกเลิกลิงก์นี้? (พนักงานจะส่งข้อมูลไม่ได้)')) return;
+  call('apiRejectRegistration', id).then(loadRegs);
+}
 var STAFF_COMP = {};
 /** Staff table under the filters on the staff page. */
 function staffList() {
@@ -807,8 +930,8 @@ function staffList() {
   $('slist').innerHTML = rows.length ? '<table class="staff"><tr><th>รหัส</th><th>ชื่อ-สกุล / ตำแหน่ง</th><th>บริษัท</th><th>ประเภท</th><th class="n">ฐาน / ค่าแรง</th><th>อีเมล</th><th>ประกันสังคม</th><th></th></tr>' + rows.join('') + '</table>'
     : '<p class="muted">ไม่พบพนักงานตามตัวกรอง</p>';
 }
-function editStaff(i) {
-  var s = i == null ? { pay_type: 'รายเดือน', sso: '1', active: '1' } : STAFF[i];
+function editStaff(i, prefill, regId) {
+  var s = prefill || (i == null ? { pay_type: 'รายเดือน', sso: '1', active: '1' } : STAFF[i]);
   var h = '<div class="card sform"><b>' + (s.id ? 'แก้ไข' : 'เพิ่ม') + 'พนักงาน</b>', inputs = {};
   STAFF_FIELDS.forEach(function (f) {
     var k = f[0], v = s[k] || '', input;
@@ -825,6 +948,12 @@ function editStaff(i) {
     else if (k === 'bank_code') input = '<select id="sf_bank_code"><option value="">-</option>' + S.init.banks.map(function (b) {
       return '<option value="' + b[0] + '"' + (b[0] === v ? ' selected' : '') + '>' + esc(b[1]) + '</option>'; }).join('') + '</select>';
     else if (k === 'sso' || k === 'active') input = '<input type="checkbox" id="sf_' + k + '"' + (v !== '0' ? ' checked' : '') + '>';
+    else if (k === 'worker_type') input = '<select id="sf_worker_type">' + [['', 'ลูกจ้าง (เงินได้ 40(1) ภ.ง.ด.1)'], ['40(8)', 'ผู้รับจ้างทำของ (เงินได้ 40(8) ภ.ง.ด.3) ไม่หักประกันสังคม']].map(function (t) {
+      return '<option value="' + t[0] + '"' + (t[0] === v ? ' selected' : '') + '>' + t[1] + '</option>'; }).join('') + '</select>';
+    else if (k === 'wht_mode') input = '<select id="sf_wht_mode">' + [['', 'ไม่เสมอ: ถามยืนยันทุกรอบก่อนออกสลิป'], ['always', 'เสมอ: หักทุกรอบตามอัตราที่ตั้ง']].map(function (t) {
+      return '<option value="' + t[0] + '"' + (t[0] === v ? ' selected' : '') + '>' + t[1] + '</option>'; }).join('') + '</select>';
+    else if (k === 'work_days_week') input = '<select id="sf_work_days_week"><option value="">- ยังไม่ตั้ง -</option>' + [7, 6, 5, 4, 3, 2, 1].map(function (n) {
+      return '<option value="' + n + '"' + (String(n) === v ? ' selected' : '') + '>' + n + ' วัน (หยุด ' + (7 - n) + ' วัน/สัปดาห์)</option>'; }).join('') + '</select>';
     else if (k === 'wht_rate') input = '<select id="sf_wht_rate">' + WHT_RATES.map(function (t) {
       return '<option value="' + t[0] + '"' + (t[0] === v ? ' selected' : '') + '>' + t[1] + '</option>'; }).join('') + '</select>';
     else if (k === 'probation_end') {
@@ -843,21 +972,106 @@ function editStaff(i) {
       return '<div class="' + (/address|end_reason|doc_folder_url/.test(k) ? 'wide' : '') + '"><label>' + label + '</label>' + inputs[k] + '</div>';
     }).join('') + '</div>';
   });
+  h += '<h3>สวัสดิการ / เงินพิเศษ (ไม่รวมในฐานเงินเดือนและประกันสังคม)</h3><table class="allow" id="sf_allow"><tr><th>ชื่อ</th><th>ประเภท</th><th>จำนวนเงิน (บาท)</th><th>จ่ายก่อนผ่านโปร</th><th></th></tr>' +
+    ALLOW.filter(function (a) { return s.id && a.staff_id === s.id; }).map(allowRow).join('') + '</table>' +
+    '<p><button onclick="allowAdd()">+ เพิ่มรายการ</button> <span class="muted">เบี้ยขยันขั้นบันได: ใส่ 3 ขั้น เช่น 300 / 400 / 500 ได้เมื่อไม่ขาด ไม่ลา ไม่สาย ทั้งเดือน (ตรวจและอนุมัติที่หน้า เบี้ยขยัน / ค่าผลงาน) | ค่าผลงาน: จ่ายเมื่อคะแนน audit ของบริษัทถึงเกณฑ์</span></p>';
   h += '<p style="margin-top:20px">';
-  h += '<button onclick="saveStaff(' + (s.id ? "'" + s.id + "'" : "''") + ')">บันทึก</button> <button onclick="$(\'sedit\').innerHTML=\'\'">ยกเลิก</button></p></div>';
+  h += '<button onclick="saveStaff(' + (s.id ? "'" + s.id + "'" : "''") + (regId ? ",'" + regId + "'" : '') + ')">บันทึก</button> <button onclick="$(\'sedit\').innerHTML=\'\'">ยกเลิก</button></p></div>';
   $('sedit').innerHTML = h;
   $('sf_start_date').addEventListener('change', function () { if ($('sf_prob_days').value) probationFill(); });
   window.scrollTo(0, 0);
 }
-function saveStaff(id) {
+function saveStaff(id, regId) {
   var o = { id: id };
+  if (regId) o.reg_id = regId;
   STAFF_FIELDS.forEach(function (f) {
     var el = $('sf_' + f[0]);
     o[f[0]] = el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value.trim();
   });
-  ['base_salary', 'daily_rate', 'position_allowance', 'daily_allowance', 'diligence_bonus'].forEach(function (k) { o[k] = o[k].replace(/,/g, ''); });
+  ['base_salary', 'daily_rate'].forEach(function (k) { o[k] = o[k].replace(/,/g, ''); });
+  o.allowances = allowRead();
   call('apiSaveStaff', o).then(function () { msg('บันทึกแล้ว'); reload().then(PAGES.staff); });
 }
+
+var ALLOW = [];
+var ALLOW_KINDS = [['month', 'รายเดือน'], ['day', 'รายวัน (ตามวันที่มาทำงาน)'], ['diligence', 'เบี้ยขยันขั้นบันได'], ['performance', 'ค่าผลงาน (ตาม audit)']];
+function allowRow(a) {
+  a = a || { kind: 'month', before_probation: '1' };
+  var dil = a.kind === 'diligence';
+  return '<tr data-id="' + esc(a.id || '') + '"><td><input data-k="name" value="' + esc(a.name || '') + '" placeholder="เช่น ค่าตำแหน่ง ค่าโทรศัพท์" size="18"></td>' +
+    '<td><select data-k="kind" onchange="allowKind(this)">' + ALLOW_KINDS.map(function (k) { return '<option value="' + k[0] + '"' + (k[0] === a.kind ? ' selected' : '') + '>' + k[1] + '</option>'; }).join('') + '</select></td>' +
+    '<td style="white-space:nowrap"><input data-k="amount" value="' + esc(a.amount || '') + '" size="7" placeholder="' + (dil ? 'ขั้น 1' : 'บาท') + '">' +
+    '<span class="steps"' + (dil ? '' : ' style="display:none"') + '> / <input data-k="amount2" value="' + esc(a.amount2 || '') + '" size="7" placeholder="ขั้น 2"> / <input data-k="amount3" value="' + esc(a.amount3 || '') + '" size="7" placeholder="ขั้น 3"></span></td>' +
+    '<td style="text-align:center"><input type="checkbox" data-k="before_probation"' + (a.before_probation === '1' ? ' checked' : '') + '></td>' +
+    '<td><a class="l" onclick="this.closest(\'tr\').remove()">ลบ</a></td></tr>';
+}
+function allowAdd() { $('sf_allow').insertAdjacentHTML('beforeend', allowRow()); }
+function allowKind(sel) {
+  var tr = sel.closest('tr'), dil = sel.value === 'diligence';
+  tr.querySelector('.steps').style.display = dil ? '' : 'none';
+  tr.querySelector('[data-k=amount]').placeholder = dil ? 'ขั้น 1' : 'บาท';
+  // Diligence and performance usually start after probation; fixed pay from day one.
+  tr.querySelector('[data-k=before_probation]').checked = !(dil || sel.value === 'performance');
+}
+function allowRead() {
+  return Array.prototype.slice.call($('sf_allow').querySelectorAll('tr[data-id]')).map(function (tr) {
+    var o = { id: tr.getAttribute('data-id') };
+    Array.prototype.forEach.call(tr.querySelectorAll('[data-k]'), function (el) {
+      o[el.getAttribute('data-k')] = el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value.trim();
+    });
+    return o;
+  });
+}
+
+/* ---------------------------------------------------------------- diligence / performance review */
+PAGES.bonus = function () {
+  if (isWeek(S.period)) { $('main').innerHTML = '<h2>เบี้ยขยัน / ค่าผลงาน</h2><p class="muted">ใช้กับรอบเดือนเท่านั้น เลือกรอบเดือนที่แถบซ้าย</p>'; return; }
+  call('apiBonusReview', S.period).then(function (r) {
+    var dil = r.rows.filter(function (x) { return x.kind === 'diligence'; }), perf = r.rows.filter(function (x) { return x.kind === 'performance'; });
+    var wait = dil.filter(function (x) { return x.status === 'รอตรวจ'; }).length;
+    function st(x) {
+      var cls = x.status === 'อนุมัติ' || x.status === 'จ่าย' ? 'ok' : x.status === 'รอตรวจ' || x.status === 'ต้องตรวจใหม่' ? 'warn' : 'muted';
+      return '<span class="' + cls + '">' + esc(x.status) + '</span>' + (x.note ? '<span class="muted"> (' + esc(x.note) + ')</span>' : '');
+    }
+    function act(x, list) {
+      if (r.locked) return '';
+      var a = "bonusSet('" + x.staff_id + "','" + x.id + "',";
+      return list.map(function (b) { return '<button onclick="' + a + "'" + b[0] + "')\">" + b[1] + '</button>'; }).join(' ');
+    }
+    var h = '<h2>เบี้ยขยัน / ค่าผลงาน (รอบ ' + esc(periodLabel(S.period)) + ')</h2>' + (r.locked ? '<p class="warn">รอบนี้ปิดแล้ว แก้ไขไม่ได้</p>' : '') +
+      '<div class="card blk"><b>คะแนน audit ของบริษัท (ค่าผลงาน)</b><table><tr><th>บริษัท</th><th class="n">เกณฑ์ผ่าน</th><th>คะแนนเดือนนี้</th><th>ผล</th></tr>' +
+      r.companies.map(function (c) {
+        var res = c.score === '' ? '<span class="muted">ยังไม่ใส่</span>' : c.passScore === '' ? '<span class="warn">ยังไม่ตั้งเกณฑ์ (หน้าตั้งค่า)</span>' : +c.score >= +c.passScore ? '<span class="ok">ผ่าน</span>' : '<span class="warn">ไม่ผ่าน</span>';
+        return '<tr><td>' + esc(c.code + ' ' + c.name) + '</td><td class="n">' + esc(c.passScore || '-') + '</td><td><input id="au_' + esc(c.code) + '" size="5" value="' + esc(c.score) + '"' + (r.locked ? ' disabled' : '') + '> ' +
+          (r.locked ? '' : '<button onclick="auditSave(\'' + esc(c.code) + '\')">บันทึก</button>') + '</td><td>' + res + '</td></tr>';
+      }).join('') + '</table></div>' +
+      '<div class="card blk"><b>เบี้ยขยันขั้นบันได</b> ' + (wait && !r.locked ? '<button onclick="bonusAll()">อนุมัติทุกคนที่ผ่าน (' + wait + ')</button>' : '') +
+      '<p class="muted">ไม่ขาด ไม่ลา ไม่สาย (สาย 1 นาทีนับ) ทั้งเดือน: ได้ขั้นถัดจากเดือนก่อน ไม่ผ่านเดือนไหนได้ 0 และเริ่มขั้น 1 ใหม่ ประเภทลาที่ไม่ตัดสิทธิ์ตั้งที่หน้าตั้งค่า สลิปออกได้หลังตรวจแล้ว</p>' +
+      (dil.length ? '<table><tr><th>พนักงาน</th><th>รายการ</th><th>ขั้น (บาท)</th><th class="n">เดือนก่อน</th><th>ผลเดือนนี้</th><th class="n">เดือนนี้</th><th>สถานะ</th><th></th></tr>' +
+        dil.map(function (x) {
+          return '<tr><td>' + esc(x.emp_code + ' ' + x.staff_name) + '</td><td>' + esc(x.name) + '</td><td>' + x.steps.map(function (v, i) { return i + 1 === x.step ? '<b>' + baht(v) + '</b>' : baht(v); }).join(' / ') + '</td>' +
+            '<td class="n">' + (x.prevStep ? baht(x.prevAmount) + ' <span class="muted">(ขั้น ' + x.prevStep + ')</span>' : '0') + '</td>' +
+            '<td style="white-space:normal;max-width:320px">' + (x.miss.length ? '<span class="warn">ไม่ผ่าน: ' + esc(x.miss.join(', ')) + '</span>' : '<span class="ok">ผ่าน</span>') + '</td>' +
+            '<td class="n">' + baht(x.amount) + (x.step ? ' <span class="muted">(ขั้น ' + x.step + ')</span>' : '') + '</td><td>' + st(x) + '</td>' +
+            '<td style="white-space:nowrap">' + (x.step ? act(x, x.status === 'อนุมัติ' ? [['', 'ยกเลิก']] : x.status === 'งดจ่าย' ? [['', 'ยกเลิก']] : [['อนุมัติ', 'อนุมัติ'], ['งดจ่าย', 'งดจ่าย']]) : '') + '</td></tr>';
+        }).join('') + '</table>' : '<p class="muted">ไม่มีพนักงานที่มีเบี้ยขยันขั้นบันได (ตั้งที่ข้อมูลพนักงาน)</p>') + '</div>' +
+      '<div class="card blk"><b>ค่าผลงาน</b><p class="muted">จ่ายทุกคนที่มีค่าผลงาน เมื่อคะแนน audit ของบริษัทถึงเกณฑ์ และเข้าเงื่อนไขทดลองงานที่ตั้งไว้ กด งดจ่าย รายคนได้พร้อมเหตุผล</p>' +
+      (perf.length ? '<table><tr><th>พนักงาน</th><th>รายการ</th><th class="n">จำนวน</th><th>ผล</th><th>สถานะ</th><th></th></tr>' +
+        perf.map(function (x) {
+          return '<tr><td>' + esc(x.emp_code + ' ' + x.staff_name) + '</td><td>' + esc(x.name) + '</td><td class="n">' + baht(x.amount) + '</td>' +
+            '<td>' + (x.why ? '<span class="warn">' + esc(x.why) + '</span>' : '<span class="ok">ได้รับ</span>') + '</td><td>' + st(x) + '</td>' +
+            '<td>' + (x.status === 'งดจ่าย' ? act(x, [['', 'ยกเลิกงดจ่าย']]) : !x.why ? act(x, [['งดจ่าย', 'งดจ่าย']]) : '') + '</td></tr>';
+        }).join('') + '</table>' : '<p class="muted">ไม่มีพนักงานที่มีค่าผลงาน</p>') + '</div>';
+    $('main').innerHTML = h;
+  });
+};
+function bonusSet(staffId, id, status) {
+  var note = '';
+  if (status === 'งดจ่าย') { note = prompt('เหตุผลที่งดจ่าย'); if (!note) return; }
+  call('apiBonusDecide', S.period, staffId, id, status, note).then(function () { PAGES.bonus(); });
+}
+function bonusAll() { call('apiBonusApproveAll', S.period).then(function (n) { msg('อนุมัติ ' + n + ' คน'); PAGES.bonus(); }); }
+function auditSave(code) { call('apiSaveAuditScore', S.period, code, $('au_' + code).value, '').then(function () { msg('บันทึกแล้ว'); PAGES.bonus(); }); }
 
 /* ---------------------------------------------------------------- leave balance */
 PAGES.leave = function () {
@@ -1257,10 +1471,10 @@ PAGES.settings = function () {
     h += grid('levels', 'เลเวลเงินเดือน', r.levels, [['level', 'เลเวล', 10], ['base_salary', 'ฐานเงินเดือน (บาท)', 10]]);
     h += grid('shifts', 'กะการทำงาน (ใช้ในหน้า จัดกะ)', r.shifts, [['code', 'รหัส', 5], ['name', 'ชื่อกะ', 14], ['start', 'เข้า (HH:MM)', 5], ['end', 'ออก (HH:MM)', 5]]);
     h += grid('welfare', 'ประเภทสวัสดิการ', r.welfareKinds, [['name', 'ชื่อ', 24], ['limit_per_year', 'วงเงินต่อปี (บาท) ว่าง=ไม่กำหนด', 8], ['note', 'หมายเหตุ', 20]]);
-    h += grid('leave', 'ประเภทการลา (ชื่อต้องตรงกับที่เครื่องสแกนพิมพ์)', r.leaveKinds, [['name', 'ชื่อ', 28], ['paid', 'ไม่หักเงิน=1 / หักเงิน=0', 4], ['quota_days', 'สิทธิ์ (วัน/ปี) ว่าง=ไม่จำกัด', 5]]);
+    h += grid('leave', 'ประเภทการลา (ชื่อต้องตรงกับที่เครื่องสแกนพิมพ์)', r.leaveKinds, [['name', 'ชื่อ', 28], ['paid', 'ไม่หักเงิน=1 / หักเงิน=0', 4], ['quota_days', 'สิทธิ์ (วัน/ปี) ว่าง=ไม่จำกัด', 5], ['diligence_ok', 'ไม่ตัดเบี้ยขยัน=1', 4]]);
     h += grid('companies', 'บริษัท (รหัส = เลขหลักที่ 6 ของรหัสพนักงาน)', r.companies, [['code', 'รหัส', 3], ['name', 'ชื่อบริษัท', 40], ['address', 'ที่อยู่ (แสดงในสลิป)', 40], ['tax_id', 'เลขผู้เสียภาษี', 14],
       ['bank_code', 'ธนาคารที่จ่ายเงินเดือน (' + r.banks.map(function (b) { return b[0]; }).join('/') + ')', 8], ['bank_account', 'เลขบัญชีบริษัท', 14],
-      ['signer_name', 'ชื่อผู้มีอำนาจลงนาม (แสดงในสลิป)', 20]]);
+      ['signer_name', 'ชื่อผู้มีอำนาจลงนาม (แสดงในสลิป)', 20], ['audit_pass_score', 'เกณฑ์คะแนน audit ผ่าน (ค่าผลงาน)', 6]]);
     if (r.companies.length) h += '<div class="card"><h3>ลายเซ็นผู้มีอำนาจลงนามในสลิป</h3><p class="muted">ไฟล์ PNG พื้นหลังโปร่งใส (หรือ JPG พื้นขาว) ไม่เกิน 500 KB แนะนำกว้างราว 600 x 200 px</p><table>' +
       r.companies.map(function (c) {
         return '<tr><td>' + esc(c.code + ' ' + c.name) + '<br><span class="muted">' + esc(c.signer_name || 'ยังไม่ใส่ชื่อ') + '</span></td>' +

@@ -8,7 +8,7 @@
  * net pay bar, notes, signatures, PDPA footer. Two-column parts are tables because the Drive PDF converter
  * does not support flexbox or grid.
  */
-function slipHtml(staff, company, sm, docNo, payDay, sigUrl) {
+function slipHtml(staff, company, sm, docNo, payDay, sigUrl, ytd) {
   sigUrl = /^data:image\/(png|jpeg);base64,/.test(sigUrl || '') ? sigUrl : '';
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]; }); }
   function baht(x) { return (+x).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -60,6 +60,7 @@ function slipHtml(staff, company, sm, docNo, payDay, sigUrl) {
     // Net pay: black on white in a navy frame (no coloured bar: the Drive converter drops backgrounds).
     '.net{margin-top:0;border:1.5pt solid #0f2744}.net td{color:#000;padding:6pt 10pt;vertical-align:middle;font-size:11pt}' +
     '.net .a{text-align:right;font-size:16pt}' +
+    '.ytd{margin-top:5pt;border:0.75pt solid #7a8696}.ytd td{width:33%;padding:3pt 8pt;font-size:8pt;vertical-align:top}.ytd td b{font-size:10pt}.ytd .h{color:#0f2744;border-bottom:0.75pt solid #7a8696;padding:2pt 8pt}' +
     '.chip{display:inline-block;border:0.75pt solid #2f6b45;color:#1d4d30;border-radius:8pt;padding:1pt 6pt;font-size:7.5pt;margin:5pt 4pt 0 0}' +
     '.sign td{width:50%;text-align:center;padding:22pt 6pt 0;font-size:8pt;vertical-align:bottom}.sign .l{border-top:0.75pt solid #000;padding-top:3pt}' +
     '.sign .im{padding-top:4pt}.sign img{height:32pt;max-width:150pt}' +
@@ -76,6 +77,9 @@ function slipHtml(staff, company, sm, docNo, payDay, sigUrl) {
     '<tr>' + card('รายได้', money(sm.incomes), ['รวมรายได้', baht(sm.gross)]) + '<td class="gap">&nbsp;</td>' +
     card('รายการหัก', sm.deducts.length ? money(sm.deducts) : line('ไม่มีรายการหัก', '-'), ['รวมรายการหัก', baht(sm.totalDeduct)]) + '</tr></table>' +
     '<table class="net"><tr><td>เงินได้สุทธิ</td><td class="a">' + baht(sm.net) + ' บาท</td></tr></table>' +
+    (ytd ? '<table class="ytd"><tr><td class="h" colspan="3">ยอดสะสมปี ' + ytd.year + ' (ตามวันจ่าย ม.ค.-ธ.ค. รวมรอบนี้)</td></tr><tr>' +
+      '<td>เงินได้ (ตาม 50 ทวิ)<br><b>' + baht(ytd.income) + '</b></td><td>ประกันสังคม<br><b>' + baht(ytd.sso) + '</b></td>' +
+      '<td>ภาษีหัก ณ ที่จ่าย<br><b>' + baht(ytd.tax) + '</b></td></tr></table>' : '') +
     chips +
     '<table class="sign"><tr><td' + (sigUrl ? ' class="im"><img src="' + sigUrl + '">' : '>') +
     '<div class="l">' + (company && company.signer_name ? '(' + esc(company.signer_name) + ')<br>' : '') + 'ผู้บริหาร (ผู้มีอำนาจลงนาม)</div></td>' +
@@ -100,6 +104,21 @@ function signatureDataUrl_(company) {
     var blob = DriveApp.getFileById(company.signature_file).getBlob();
     return 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes());
   } catch (e) { return ''; }
+}
+
+/** Year-to-date by pay date (January to December): earlier slips of the year plus this one (sm). */
+function slipYtd_(staffId, period, sm) {
+  var year = payMonth_(period).substr(0, 4), last = {};
+  readTable_('Payslips').forEach(function (sl) {
+    if (sl.staff_id === String(staffId) && sl.period !== period && payMonth_(sl.period).substr(0, 4) === year) last[sl.period] = sl;
+  });
+  var t = { year: year, income: sm.taxable, sso: sm.sso, tax: sm.tax };
+  Object.keys(last).forEach(function (p) {
+    var n = slipNumbers_(last[p]);
+    t.income += n.taxable; t.sso += n.sso; t.tax += n.tax;
+  });
+  t.income = money(t.income); t.sso = money(t.sso); t.tax = money(t.tax);
+  return t;
 }
 
 function slipFolder_(period) {
@@ -136,14 +155,14 @@ function createSlip_(staffId, period, ctx) {
   var company = ctx.companies.filter(function (x) { return x.code === staff.company_code; })[0];
   ctx._sig = ctx._sig || {}; // one Drive read per company in a batch
   if (company && !(company.code in ctx._sig)) ctx._sig[company.code] = signatureDataUrl_(company);
-  var html = slipHtml(staff, company, sm, docNo, payDate(period, ctx.c.pay_day), company ? ctx._sig[company.code] : '');
+  var html = slipHtml(staff, company, sm, docNo, payDate(period, ctx.c.pay_day), company ? ctx._sig[company.code] : '', slipYtd_(staff.id, period, sm));
   var name = docNo + '_' + (staff.emp_code || staff.scan_id || staff.id) + '.pdf';
   var pdf = Utilities.newBlob(html, 'text/html', 'slip.html').getAs('application/pdf').setName(name);
   var file = slipFolder_(period).createFile(pdf);
   var row = {
     id: nextId_(slips), created_at: nowText_(), doc_no: docNo, period: period, staff_id: staff.id, name: staff.name,
     gross: sm.gross, deductions: sm.totalDeduct, net: sm.net,
-    detail_json: JSON.stringify({ i: sm.incomes, d: sm.deducts }), pdf_file_id: file.getId(),
+    detail_json: JSON.stringify({ i: sm.incomes, d: sm.deducts }), pdf_file_id: file.getId(), sso_employer: sm.ssoEmployer,
     email_status: 'ยังไม่ส่ง', email_to: '', sent_at: '',
     company_code: staff.company_code, taxable: sm.taxable, tax: sm.tax, sso: sm.sso, sso_base: sm.ssoBase, pvd: sm.pvd, ewf: sm.ewf
   };
