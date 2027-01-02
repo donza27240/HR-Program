@@ -110,6 +110,7 @@ function calcDay(day, c, rules, today, holidayName) {
   d.publicHoliday = holidayName || '';
   var brk = num_(c, 'break_min', 60), minNet = num_(c, 'min_net_min', 480), thr = num_(c, 'ot_min_threshold', 30);
   var brkAfter = num_(c, 'ot_break_after', 120), otBrk = num_(c, 'ot_break_min', 20);
+  var otStep = Math.max(1, num_(c, 'ot_round_min', 15));
   d.workedMin = null; d.netMin = null; d.hoursStatus = ''; d.arrival = ''; d.arrivalGroup = '';
   d.lateMin = 0; d.earlyMin = 0; d.overEndMin = 0; d.otAfterLate = 0; d.otBreak = 0; d.otMin = 0; d.holidayOtMin = 0;
   d.manualOtMin = +day.manual_ot_min || 0;
@@ -128,13 +129,14 @@ function calcDay(day, c, rules, today, holidayName) {
     d.lateMin = Math.max(0, diff);
     d.earlyMin = Math.max(0, -diff);
     if (d.outMin != null && d.shiftOut != null) {
-      var relOut = ((d.outMin - d.shiftIn) % 1440 + 1440) % 1440;
-      if (relOut < diff) relOut += 1440;
+      // Clock-out counted from the shift start = clock-in + time at work. Negative when the person left before the
+      // shift began (wrong shift), which must not count as overtime.
+      var relOut = diff + d.workedMin;
       var endRel = ((d.shiftOut - d.shiftIn) % 1440 + 1440) % 1440 || 1440;
       var over = Math.max(0, relOut - endRel);
       var afterLate = Math.max(0, over - d.lateMin);
       var otBreak = afterLate >= thr && afterLate > brkAfter ? otBrk : 0;
-      var ot = afterLate < thr ? 0 : afterLate - otBreak;
+      var ot = afterLate < thr ? 0 : Math.floor((afterLate - otBreak) / otStep) * otStep;
       d.overEndMin = over; d.otAfterLate = afterLate; d.otBreak = otBreak;
       if (d.isOff || d.publicHoliday) d.holidayOtMin = ot; else d.otMin = ot;
     }
